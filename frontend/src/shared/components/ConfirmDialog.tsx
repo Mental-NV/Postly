@@ -7,6 +7,13 @@ interface ConfirmDialogProps {
   onConfirm: () => void
   onCancel: () => void
   isPending?: boolean
+  error?: string | null
+}
+
+function openDialog(dialog: HTMLDialogElement | null): (() => void) | undefined {
+  if (!dialog) return
+  dialog.showModal()
+  return () => { dialog.close() }
 }
 
 export function ConfirmDialog({
@@ -18,47 +25,37 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
   isPending = false,
+  error,
 }: ConfirmDialogProps): React.JSX.Element | null {
   if (!isOpen) return null
 
   return (
-    <div
-      role="dialog"
+    <dialog
+      ref={openDialog}
+      aria-label={title}
       data-testid="confirm-dialog"
-      style={{
-        position: 'fixed',
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        backgroundColor: 'rgba(0,0,0,0.5)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
+      className="confirm-dialog"
+      onCancel={(event) => {
+        event.preventDefault()
+        if (!isPending) onCancel()
       }}
     >
-      <div
-        style={{
-          backgroundColor: 'white',
-          padding: '2rem',
-          borderRadius: '8px',
-        }}
-      >
-        <h2>{title}</h2>
-        <p>{message}</p>
-        <div>
-          <button onClick={onCancel} disabled={isPending}>
-            {cancelText}
-          </button>
-          <button
-            onClick={onConfirm}
-            disabled={isPending}
-            data-testid="confirm-delete"
-          >
-            {isPending ? 'Deleting...' : confirmText}
-          </button>
-        </div>
+      <h2>{title}</h2>
+      <p>{message}</p>
+      {error ? <p role="alert">{error}</p> : null}
+      <div className="dialog-actions">
+        <button className="btn btn-secondary" onClick={onCancel} disabled={isPending}>
+          {cancelText}
+        </button>
+        <button
+          className="btn btn-primary"
+          onClick={onConfirm}
+          disabled={isPending}
+          data-testid="confirm-delete"
+        >
+          {isPending ? 'Deleting...' : confirmText}
+        </button>
       </div>
-    </div>
+    </dialog>
   )
 }

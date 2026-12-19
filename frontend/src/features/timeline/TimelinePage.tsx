@@ -1,48 +1,26 @@
-import { useEffect, useState } from 'react'
+import { PostList } from '../posts/PostList'
+import { ProfileShortcut } from './ProfileShortcut'
+import { useCallback, useEffect, useState } from 'react'
 import { Composer } from '../posts/composer/Composer'
-import { PostEditor } from '../posts/editor/PostEditor'
-import { PostCard } from '../posts/post-card/PostCard'
-import { ConfirmDialog } from '../../shared/components/ConfirmDialog'
 import { Button } from '../../shared/components/Button'
 import {
   apiClient,
   getTimelinePath,
 } from '../../shared/api/client'
 import {
-  ContinuationEndState,
-  ContinuationErrorState,
-  ContinuationLoadingState,
-} from '../../shared/components/LoadingState'
-import {
   applyProfileIdentityUpdateToPost,
   subscribeToProfileIdentityUpdates,
 } from '../../shared/profileIdentityEvents'
 import type {
-  PostInteractionState,
   PostSummary,
   TimelineResponse,
 } from '../../shared/api/contracts'
 import { useContinuationCollection } from '../../shared/hooks/useContinuationCollection'
 
 export function TimelinePage(): React.JSX.Element {
-  const [editingPostId, setEditingPostId] = useState<number | null>(null)
-  const [deletingPostId, setDeletingPostId] = useState<number | null>(null)
   const [isLoading, setIsLoading] = useState(true)
-  const [isDeleting, setIsDeleting] = useState(false)
-  const [pendingLikePostId, setPendingLikePostId] = useState<number | null>(
-    null
-  )
   const [error, setError] = useState<string | null>(null)
-  const {
-    items: posts,
-    setItems: setPosts,
-    reset,
-    retry,
-    sentinelRef,
-    status: continuationStatus,
-    errorMessage: continuationError,
-    shouldRenderContinuation,
-  } = useContinuationCollection<PostSummary>({
+  const collection = useContinuationCollection<PostSummary>({
     getKey: (post) => post.id,
     loadMore: async (cursor) => {
       const data = await apiClient.get<TimelineResponse>(getTimelinePath(cursor))
@@ -53,8 +31,9 @@ export function TimelinePage(): React.JSX.Element {
     },
     loadMoreErrorMessage: 'Failed to load more posts. Please try again.',
   })
+  const { items: posts, setItems: setPosts, reset } = collection
 
-  async function loadTimeline(): Promise<void> {
+  const loadTimeline = useCallback(async (): Promise<void> => {
     setIsLoading(true)
     setError(null)
 
@@ -69,14 +48,11 @@ export function TimelinePage(): React.JSX.Element {
     } finally {
       setIsLoading(false)
     }
-  }
+  }, [reset])
 
   useEffect(() => {
     void loadTimeline()
-    // `reset` is a React 19 effect event; including it in bootstrap deps
-    // retriggers initial page loads and breaks continuation flows.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [loadTimeline])
 
   useEffect(() => {
     return subscribeToProfileIdentityUpdates((update) => {
@@ -88,88 +64,9 @@ export function TimelinePage(): React.JSX.Element {
     })
   }, [setPosts])
 
-  async function handlePostCreated(): Promise<void> {
-    // Reload timeline to show new post
-    await loadTimeline()
-  }
+  const ownPostsOnly = posts.every((post) => post.canEdit)
 
-  function updatePost(
-    postId: number,
-    updater: (post: PostSummary) => PostSummary
-  ): void {
-    setPosts((currentPosts) =>
-      currentPosts.map((post) => (post.id === postId ? updater(post) : post))
-    )
-  }
-
-  async function handleEdit(postId: number, newBody: string): Promise<void> {
-    await apiClient.patch(`/posts/${String(postId)}`, { body: newBody })
-    setEditingPostId(null)
-    updatePost(postId, (post) => ({ ...post, body: newBody, isEdited: true }))
-  }
-
-  async function handleDelete(postId: number): Promise<void> {
-    setIsDeleting(true)
-    try {
-      await apiClient.delete(`/posts/${String(postId)}`)
-      setDeletingPostId(null)
-      setPosts((currentPosts) =>
-        currentPosts.filter((post) => post.id !== postId)
-      )
-    } finally {
-      setIsDeleting(false)
-    }
-  }
-
-  async function handleLikeToggle(post: PostSummary): Promise<void> {
-    if (pendingLikePostId === post.id) return
-
-    setPendingLikePostId(post.id)
-    setError(null)
-
-    const optimisticLikedByViewer = !post.likedByViewer
-    const optimisticLikeCount = Math.max(
-      0,
-      post.likeCount + (optimisticLikedByViewer ? 1 : -1)
-    )
-
-    updatePost(post.id, (currentPost) => ({
-      ...currentPost,
-      likedByViewer: optimisticLikedByViewer,
-      likeCount: optimisticLikeCount,
-    }))
-
-    try {
-      const interactionState = post.likedByViewer
-        ? await apiClient.delete<PostInteractionState>(
-            `/posts/${String(post.id)}/like`
-          )
-        : await apiClient.post<PostInteractionState>(
-            `/posts/${String(post.id)}/like`
-          )
-
-      updatePost(post.id, (currentPost) => ({
-        ...currentPost,
-        likedByViewer: interactionState.likedByViewer,
-        likeCount: interactionState.likeCount,
-      }))
-    } catch {
-      updatePost(post.id, (currentPost) => ({
-        ...currentPost,
-        likedByViewer: post.likedByViewer,
-        likeCount: post.likeCount,
-      }))
-      setError(
-        post.likedByViewer
-          ? 'Failed to unlike post. Please try again.'
-          : 'Failed to like post. Please try again.'
-      )
-    } finally {
-      setPendingLikePostId(null)
-    }
-  }
-
-  if (isLoading) {
+  if (isLoading && posts.length === 0) {
     return (
       <div className="page-loading" data-testid="timeline-feed">
         <div className="text-center py-8">Loading timeline...</div>
@@ -183,11 +80,13 @@ export function TimelinePage(): React.JSX.Element {
         <h1 className="page-title">Home</h1>
       </header>
 
-      <Composer
-        onPostCreated={() => {
-          void handlePostCreated()
-        }}
-      />
+      <Composer onPostCreated={(post) => { setPosts((current) => [post, ...current]) }} />
+      {ownPostsOnly ? <ProfileShortcut /> : (
+        <details className="profile-lookup">
+          <summary>Open a profile by username</summary>
+          <ProfileShortcut />
+        </details>
+      )}
 
       {error ? <div className="page-error-container">
           <p className="page-error-text">{error}</p>
@@ -202,87 +101,22 @@ export function TimelinePage(): React.JSX.Element {
         </div> : null}
 
       <div className="timeline-feed" data-testid="timeline-feed">
-        {posts.length === 0 ? (
+        {posts.length === 0 && !error ? (
           <div className="page-empty-state">
             <h2 className="empty-title">Welcome to Postly!</h2>
             <p className="empty-text">
-              Your timeline is empty. Create a post or follow other users to see
-              content here.
+              Your timeline is empty. Write your first post or open a profile and follow someone to see their posts here.
             </p>
           </div>
         ) : (
           <>
-            {posts.map((post) =>
-              editingPostId === post.id ? (
-                <PostEditor
-                  key={post.id}
-                  post={post}
-                  onSave={(body) => handleEdit(post.id, body)}
-                  onCancel={() => {
-                    setEditingPostId(null)
-                  }}
-                />
-              ) : (
-                <PostCard
-                  key={post.id}
-                  post={post}
-                  isLikePending={pendingLikePostId === post.id}
-                  onLikeToggle={(p) => {
-                    void handleLikeToggle(p)
-                  }}
-                  onEdit={(currentPost) => {
-                    setEditingPostId(currentPost.id)
-                  }}
-                  onDelete={(currentPost) => {
-                    setDeletingPostId(currentPost.id)
-                  }}
-                />
-              )
-            )}
-
-            {shouldRenderContinuation ? (
-              <>
-                <div
-                  data-testid="collection-continuation-sentinel"
-                  ref={sentinelRef}
-                  aria-hidden="true"
-                />
-                {continuationStatus === 'loading-more' ? (
-                  <ContinuationLoadingState message="Loading more posts…" />
-                ) : null}
-                {continuationStatus === 'load-more-error' &&
-                continuationError != null ? (
-                  <ContinuationErrorState
-                    message={continuationError}
-                    onRetry={() => {
-                      void retry()
-                    }}
-                  />
-                ) : null}
-                {continuationStatus === 'exhausted' ? (
-                  <ContinuationEndState message="You've reached the end of the road." />
-                ) : null}
-              </>
+            {posts.length > 0 && ownPostsOnly ? (
+              <p className="feed-hint">Follow someone from their profile to add their posts to Home.</p>
             ) : null}
+            <PostList collection={collection} />
           </>
         )}
       </div>
-
-      <ConfirmDialog
-        isOpen={deletingPostId !== null}
-        title="Delete Post"
-        message="Are you sure you want to delete this post? This action cannot be undone."
-        confirmText="Delete"
-        onConfirm={() => {
-          if (deletingPostId !== null) {
-            void handleDelete(deletingPostId)
-          }
-        }}
-        onCancel={() => {
-          setDeletingPostId(null)
-        }}
-        isPending={isDeleting}
-      />
     </div>
   )
 }

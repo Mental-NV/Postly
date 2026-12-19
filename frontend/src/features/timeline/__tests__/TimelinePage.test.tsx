@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { TimelinePage } from '../TimelinePage'
@@ -7,8 +7,6 @@ import { apiClient } from '../../../shared/api/client'
 import { emitProfileIdentityUpdated } from '../../../shared/profileIdentityEvents'
 import { renderWithProviders, mockAuthenticatedSession } from '../../../shared/test/helpers'
 import { installMockIntersectionObserver } from '../../../shared/test/intersection-observer'
-
-const processApi = (globalThis as typeof globalThis & { process: any }).process
 
 vi.mock('../../../shared/api/client', () => ({
   apiClient: {
@@ -24,20 +22,6 @@ vi.mock('../../../shared/api/client', () => ({
 describe('TimelinePage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-  })
-
-  // Suppress unhandled rejections from intentional error tests
-  beforeAll(() => {
-    const originalHandler = processApi.listeners('unhandledRejection')[0]
-    processApi.removeAllListeners('unhandledRejection')
-    processApi.on('unhandledRejection', (reason: any) => {
-      if (reason?.constructor?.name === 'ApiError') {
-        return
-      }
-      if (originalHandler) {
-        originalHandler(reason, Promise.reject(reason))
-      }
-    })
   })
 
   // Loading & Display Tests
@@ -120,6 +104,7 @@ describe('TimelinePage', () => {
         screen.getByText(/failed to load timeline/i)
       ).toBeInTheDocument()
       expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
+      expect(screen.queryByText(/your timeline is empty/i)).not.toBeInTheDocument()
     })
   })
 
@@ -169,16 +154,12 @@ describe('TimelinePage', () => {
     })
   })
 
-  it('reloads timeline after post creation', async () => {
+  it('adds the published post without reloading the feed', async () => {
     const initialData = { posts: [], nextCursor: null }
-    const afterPostData = {
-      posts: [createMockPost({ id: 1, body: 'New post' })],
-      nextCursor: null,
-    }
+    const post = createMockPost({ id: 1, body: 'New post' })
 
     vi.mocked(apiClient.get).mockResolvedValueOnce(initialData)
-    vi.mocked(apiClient.post).mockResolvedValueOnce({ id: 1 })
-    vi.mocked(apiClient.get).mockResolvedValueOnce(afterPostData)
+    vi.mocked(apiClient.post).mockResolvedValueOnce({ post })
 
     const user = userEvent.setup()
     renderWithProviders(<TimelinePage />, { session: mockAuthenticatedSession() })
@@ -189,6 +170,7 @@ describe('TimelinePage', () => {
 
     await waitFor(() => {
       expect(screen.getByText('New post')).toBeInTheDocument()
+      expect(apiClient.get).toHaveBeenCalledTimes(1)
     })
   })
 
@@ -289,7 +271,9 @@ describe('TimelinePage', () => {
       nextCursor: null,
     }
     vi.mocked(apiClient.get).mockResolvedValueOnce(mockData)
-    vi.mocked(apiClient.patch).mockResolvedValueOnce({})
+    vi.mocked(apiClient.patch).mockResolvedValueOnce({
+      post: createMockPost({ id: 1, body: 'Updated content', isEdited: true }),
+    })
 
     const user = userEvent.setup()
     renderWithProviders(<TimelinePage />, { session: mockAuthenticatedSession() })
@@ -375,5 +359,18 @@ describe('TimelinePage', () => {
       expect(screen.queryByText('Post to delete')).not.toBeInTheDocument()
       expect(screen.getByText('Other post')).toBeInTheDocument()
     })
+  })
+
+  it('opens a known username from an empty feed and rejects malformed input locally', async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce({ posts: [], nextCursor: null })
+    const user = userEvent.setup()
+    renderWithProviders(<TimelinePage />, { session: mockAuthenticatedSession() })
+    const input = await screen.findByLabelText('Know someone on Postly?')
+    await user.type(input, 'a/b{Enter}')
+    expect(await screen.findByRole('alert')).toHaveTextContent(/3–20/)
+    await user.clear(input)
+    await user.type(input, ' @alice {Enter}')
+    expect(window.location.pathname).toBe('/u/alice')
+    expect(apiClient.get).toHaveBeenCalledTimes(1)
   })
 })

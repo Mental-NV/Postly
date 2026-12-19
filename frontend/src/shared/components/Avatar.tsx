@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 
 interface AvatarProps {
   username: string
@@ -32,11 +32,7 @@ export function Avatar({
   imageTestId,
   fallbackTestId,
 }: AvatarProps): React.JSX.Element {
-  const [hasImageError, setHasImageError] = useState(false)
-
-  useEffect(() => {
-    setHasImageError(false)
-  }, [avatarUrl])
+  const [failedUrl, setFailedUrl] = useState<string | null>(null)
 
   const backgroundColor = useMemo(() => {
     let hash = 0
@@ -62,7 +58,7 @@ export function Avatar({
   }
 
   const classes = `avatar ${sizeClasses[size]} ${className}`.trim()
-  const showImage = avatarUrl != null && !hasImageError
+  const showImage = avatarUrl != null && avatarUrl !== failedUrl
 
   return (
     <div
@@ -77,7 +73,7 @@ export function Avatar({
           className="avatar-image"
           data-testid={imageTestId}
           onError={() => {
-            setHasImageError(true)
+            setFailedUrl(avatarUrl)
           }}
         />
       ) : (

@@ -15,6 +15,7 @@ function createAuthValue(
     },
     isLoading: false,
     isAuthenticated: true,
+    signup: vi.fn(),
     signin: vi.fn(),
     signout: vi.fn(),
     ...overrides,

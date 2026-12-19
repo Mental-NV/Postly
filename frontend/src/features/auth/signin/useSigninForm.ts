@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
+import { getReturnUrl } from '../returnUrl'
 import { useAuth } from '../../../app/providers/AuthContext'
 import { isApiError } from '../../../shared/api/errors'
 
@@ -44,10 +45,7 @@ export function useSigninForm(): UseSigninFormReturn {
     try {
       await signin(values.username, values.password)
 
-      // Get return URL from query params or default to home
-      const params = new URLSearchParams(location.search)
-      const returnUrl = params.get('returnUrl') || '/'
-      void navigate(returnUrl, { replace: true })
+      void navigate(getReturnUrl(location.search), { replace: true })
     } catch (error) {
       // Clear password on error (security)
       setValues((prev) => ({ ...prev, password: '' }))

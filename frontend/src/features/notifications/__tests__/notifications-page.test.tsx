@@ -55,12 +55,11 @@ describe('NotificationsPage', () => {
   })
 
   it('renders error state on fetch failure', async () => {
-    vi.mocked(apiClient.get).mockRejectedValueOnce(new Error('Network error'))
+    vi.mocked(apiClient.get).mockRejectedValueOnce(new Error('Network error')).mockResolvedValueOnce({ notifications: [] })
     renderPage()
-
-    await waitFor(() => {
-      expect(screen.getByTestId('notifications-status')).toHaveTextContent('Failed to load notifications')
-    })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load notifications')
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByTestId('notifications-empty-state')).toBeVisible()
   })
 
   it('renders notification list with unread indicators', async () => {
@@ -104,7 +103,8 @@ describe('NotificationsPage', () => {
     await user.click(screen.getByTestId('notification-item-1'))
 
     const item = screen.getByTestId('notification-item-1')
-    expect(item).toHaveStyle({ opacity: '0.5' })
+    expect(item).toBeDisabled()
+    expect(item).toHaveAttribute('aria-busy', 'true')
   })
 
   it('calls open API and navigates on notification click', async () => {
@@ -243,5 +243,23 @@ describe('NotificationsPage', () => {
     await waitFor(() => {
       expect(apiClient.post).toHaveBeenCalledWith('/notifications/1/open')
     })
+  })
+
+  it('keeps an unread item visible and retries the same destination on failure', async () => {
+    const item = createMockNotification({ id: 42, isRead: false })
+    vi.mocked(apiClient.get).mockResolvedValueOnce({ notifications: [item] })
+    vi.mocked(apiClient.post).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({
+      notification: { ...item, isRead: true },
+      destination: { state: 'available', route: '/posts/123' },
+    })
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('notification-item-42'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn’t open/i)
+    expect(screen.getByTestId('notification-unread-indicator-42')).toBeVisible()
+    expect(mockNavigate).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(apiClient.post).toHaveBeenLastCalledWith('/notifications/42/open')
+    expect(mockNavigate).toHaveBeenCalledWith('/posts/123')
   })
 })

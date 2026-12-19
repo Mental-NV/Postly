@@ -32,6 +32,7 @@ export function PostCard({
   }
 
   const handleKeyDown = (e: React.KeyboardEvent): void => {
+    if (e.target !== e.currentTarget) return
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault()
       handleCardClick()
@@ -82,6 +83,7 @@ export function PostCard({
           onClick={(e) => {
             e.stopPropagation()
           }}
+          aria-label={`View @${post.authorUsername ?? ''}'s profile`}
           data-testid={`author-link-${post.authorUsername ?? ''}`}
         >
           <Avatar

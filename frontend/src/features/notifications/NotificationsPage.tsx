@@ -2,19 +2,25 @@ import { Circle, CircleDot } from 'lucide-react'
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { apiClient } from '../../shared/api/client'
+import { Button } from '../../shared/components/Button'
 import type {
   NotificationsResponse,
   NotificationSummary,
   NotificationOpenResponse,
 } from '../../shared/api/contracts'
 
+const activity = new Map([
+  ['follow', 'followed you'],
+  ['like', 'liked your post'],
+  ['reply', 'replied to your post'],
+])
+
 export function NotificationsPage(): React.JSX.Element {
   const [notifications, setNotifications] = useState<NotificationSummary[]>([])
   const [isLoading, setIsLoading] = useState(true)
-  const [openingNotificationId, setOpeningNotificationId] = useState<
-    number | null
-  >(null)
-  const [error, setError] = useState<string | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [openingId, setOpeningId] = useState<number | null>(null)
+  const [failedId, setFailedId] = useState<number | null>(null)
   const navigate = useNavigate()
 
   useEffect(() => {
@@ -23,143 +29,83 @@ export function NotificationsPage(): React.JSX.Element {
 
   async function loadNotifications(): Promise<void> {
     setIsLoading(true)
-    setError(null)
-
+    setLoadFailed(false)
     try {
       const data = await apiClient.get<NotificationsResponse>('/notifications')
       setNotifications(data.notifications)
-    } catch (err) {
-      setError('Failed to load notifications')
-      console.error(err)
+    } catch {
+      setLoadFailed(true)
     } finally {
       setIsLoading(false)
     }
   }
 
-  async function handleNotificationClick(
-    notificationId: number
-  ): Promise<void> {
-    setOpeningNotificationId(notificationId)
-
+  async function openNotification(id: number): Promise<void> {
+    if (openingId != null) return
+    setOpeningId(id)
+    setFailedId(null)
     try {
-      const response = await apiClient.post<NotificationOpenResponse>(
-        `/notifications/${notificationId}/open`
+      const { notification, destination } = await apiClient.post<NotificationOpenResponse>(
+        `/notifications/${id}/open`
       )
-
-      // Update the notification as read in local state
-      setNotifications((prev) =>
-        prev.map((n) =>
-          n.id === notificationId ? response.notification : n
-        )
-      )
-
-      // Navigate to destination
-      if (response.destination.state === 'available') {
-        void navigate(response.destination.route)
-      } else {
-        void navigate('/notifications/unavailable')
-      }
-    } catch (err) {
-      console.error('Failed to open notification:', err)
+      setNotifications((current) => current.map((item) => item.id === id ? notification : item))
+      void navigate(destination.route)
+    } catch {
+      setFailedId(id)
     } finally {
-      setOpeningNotificationId(null)
+      setOpeningId(null)
     }
-  }
-
-  if (isLoading) {
-    return (
-      <div data-testid="notifications-page">
-        <h1 data-testid="notifications-heading">Notifications</h1>
-        <div data-testid="notifications-status">Loading...</div>
-      </div>
-    )
-  }
-
-  if (error) {
-    return (
-      <div data-testid="notifications-page">
-        <h1 data-testid="notifications-heading">Notifications</h1>
-        <div data-testid="notifications-status">{error}</div>
-      </div>
-    )
-  }
-
-  if (notifications.length === 0) {
-    return (
-      <div data-testid="notifications-page">
-        <h1 data-testid="notifications-heading">Notifications</h1>
-        <div data-testid="notifications-empty-state">
-          No notifications yet. When people interact with you, you'll see it
-          here.
-        </div>
-      </div>
-    )
   }
 
   return (
     <div data-testid="notifications-page">
-      <h1 data-testid="notifications-heading">Notifications</h1>
-      <div data-testid="notifications-list">
-        {notifications.map((notification) => (
-          <div
-            key={notification.id}
-            data-testid={`notification-item-${notification.id}`}
-            role="button"
-            tabIndex={0}
-            onClick={() => void handleNotificationClick(notification.id)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                void handleNotificationClick(notification.id)
-              }
-            }}
-            style={{
-              padding: '1rem',
-              borderBottom: '1px solid #ccc',
-              cursor: 'pointer',
-              backgroundColor: notification.isRead
-                ? 'transparent'
-                : 'rgba(29, 155, 240, 0.05)',
-              opacity: openingNotificationId === notification.id ? 0.5 : 1,
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.75rem',
-            }}
-          >
-            {notification.isRead ? (
-              <span
-                data-testid={`notification-read-indicator-${notification.id}`}
-                aria-label="Read"
+      <header className="page-header">
+        <h1 className="page-title" data-testid="notifications-heading">Notifications</h1>
+      </header>
+      {isLoading ? (
+        <p className="feed-hint" role="status" data-testid="notifications-status">Loading...</p>
+      ) : loadFailed ? (
+        <div className="page-error-container" role="alert" data-testid="notifications-status">
+          <p className="page-error-text">Failed to load notifications</p>
+          <Button onClick={() => { void loadNotifications() }}>Retry</Button>
+        </div>
+      ) : notifications.length === 0 ? (
+        <p className="feed-hint" data-testid="notifications-empty-state">
+          No notifications yet. When people interact with you, you'll see it here.
+        </p>
+      ) : (
+        <ul data-testid="notifications-list">
+          {notifications.map(({ id, isRead, kind, actorDisplayName, createdAtUtc }) => (
+            <li key={id} className="notification">
+              <button
+                type="button"
+                className={isRead ? 'notification-link' : 'notification-link unread'}
+                data-testid={`notification-item-${id}`}
+                disabled={openingId != null}
+                aria-busy={openingId === id}
+                onClick={() => { void openNotification(id) }}
               >
-                <Circle size={14} aria-hidden="true" />
-              </span>
-            ) : (
-              <span
-                data-testid={`notification-unread-indicator-${notification.id}`}
-                aria-label="Unread"
-              >
-                <CircleDot size={14} aria-hidden="true" />
-              </span>
-            )}
-            <span>
-              {notification.actorDisplayName} {getNotificationText(notification)}
-            </span>
-          </div>
-        ))}
-      </div>
+                <span
+                  data-testid={`notification-${isRead ? 'read' : 'unread'}-indicator-${id}`}
+                  aria-label={isRead ? 'Read' : 'Unread'}
+                >
+                  {isRead ? <Circle size={14} /> : <CircleDot size={14} />}
+                </span>
+                <span>
+                  {actorDisplayName} {activity.get(kind) ?? 'interacted with you'}
+                  <time dateTime={createdAtUtc}>{new Date(createdAtUtc).toLocaleString()}</time>
+                </span>
+              </button>
+              {failedId === id ? (
+                <div className="notification-error" role="alert">
+                  Couldn’t open this notification.
+                  <Button variant="secondary" onClick={() => { void openNotification(id) }}>Retry</Button>
+                </div>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   )
-}
-
-function getNotificationText(notification: NotificationSummary): string {
-  switch (notification.kind) {
-    case 'follow':
-      return 'followed you'
-    case 'like':
-      return 'liked your post'
-    case 'reply':
-      return 'replied to your post'
-    default:
-      return 'interacted with you'
-  }
 }

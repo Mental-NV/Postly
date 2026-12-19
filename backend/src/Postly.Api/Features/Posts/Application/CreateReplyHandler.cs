@@ -40,6 +40,11 @@ public class CreateReplyHandler
             return Results.Problem(ProblemDetailsFactory.CreateValidationProblem(errors, _httpContext.TraceIdentifier));
         }
 
+        // SQLite assigns the reply ID on insert. Commit it together with its notification.
+        await using var transaction = _dbContext.Database.IsRelational()
+            ? await _dbContext.Database.BeginTransactionAsync()
+            : null;
+
         // Verify target post exists and is not deleted
         var targetPost = await _dbContext.Posts.FindAsync(postId);
         if (targetPost == null || targetPost.DeletedAtUtc != null)
@@ -62,6 +67,7 @@ public class CreateReplyHandler
         };
 
         _dbContext.Posts.Add(reply);
+        await _dbContext.SaveChangesAsync();
 
         // Create notification if not replying to own post
         if (targetPost.AuthorId != userId.Value)
@@ -77,9 +83,11 @@ public class CreateReplyHandler
                 ReplyPostId = reply.Id,
                 CreatedAtUtc = DateTimeOffset.UtcNow
             });
+            await _dbContext.SaveChangesAsync();
         }
 
-        await _dbContext.SaveChangesAsync();
+        if (transaction != null)
+            await transaction.CommitAsync();
 
         var summary = PostSummaryFactory.Create(reply, userId, 0, false);
         return Results.Created($"/api/posts/{reply.Id}", new PostResponse(summary));

@@ -31,7 +31,7 @@ public class UnlikePostHandler
             return Results.Problem(ProblemDetailsFactory.CreateUnauthorizedProblem(_httpContext.TraceIdentifier));
         }
 
-        var postExists = await _dbContext.Posts.AnyAsync(post => post.Id == postId);
+        var postExists = await _dbContext.Posts.AnyAsync(post => post.Id == postId && post.DeletedAtUtc == null);
         if (!postExists)
         {
             return Results.Problem(ProblemDetailsFactory.CreateNotFoundProblem("Post not found", _httpContext.TraceIdentifier));

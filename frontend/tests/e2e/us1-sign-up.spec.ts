@@ -45,3 +45,18 @@ test.describe('User Story 1: Sign Up', () => {
     )
   })
 })
+
+test('a new reader can join from a shared profile and follow the writer', async ({ page }) => {
+  await page.goto('/u/alice')
+  await page.getByRole('link', { name: 'Sign up' }).click()
+  await page.getByTestId('username-input').fill(`user${Date.now()}`)
+  await page.getByTestId('displayName-input').fill('New reader')
+  await page.getByTestId('password-input').fill('TestPassword123')
+  await page.getByTestId('submit-button').click()
+  await expect(page).toHaveURL('/u/alice')
+  const follow = page.getByTestId('follow-unfollow-button')
+  await follow.click()
+  await expect(follow).toHaveText('Unfollow')
+  await page.getByTestId('nav-home-link').click()
+  await expect(page.getByTestId('author-link-alice').first()).toBeVisible()
+})

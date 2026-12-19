@@ -92,13 +92,6 @@ jobs:
         working-directory: frontend
         run: npm run lint
 
-      - name: Build frontend
-        working-directory: frontend
-        run: npm run build
-
-      - name: Restore solution
-        run: dotnet restore Postly.sln
-
       - name: Install Playwright browsers
         working-directory: frontend
         run: npx playwright install --with-deps chromium

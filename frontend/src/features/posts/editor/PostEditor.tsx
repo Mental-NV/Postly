@@ -61,6 +61,7 @@ export function PostEditor({ post, onSave, onCancel }: PostEditorProps): React.J
       tabIndex={-1}
     >
       <textarea
+        aria-label="Edit public post"
         ref={textareaRef}
         className="composer-textarea editor-textarea"
         data-testid={`post-editor-body-input-${post.id}`}

@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Postly.Api.Features.Notifications.Contracts;
+using Postly.Api.Features.Posts.Contracts;
 using Postly.Api.Features.Timeline.Contracts;
 using Postly.Api.Persistence;
 using Xunit;
@@ -124,6 +125,18 @@ public class NotificationCreationRegressionTests : IDisposable
         Assert.Equal("bob", replyNotification.ActorUsername);
         Assert.Equal(postId, ExtractPostIdFromRoute(replyNotification.DestinationRoute));
         Assert.False(replyNotification.IsRead);
+
+        var created = await replyResponse.Content.ReadFromJsonAsync<PostResponse>();
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var saved = await db.Notifications.SingleAsync(n => n.Id == replyNotification.Id);
+        Assert.Equal(created!.Post.Id, saved.ReplyPostId);
+
+        (await _client.DeleteAsync($"/api/posts/{postId}")).EnsureSuccessStatusCode();
+        var open = await _client.PostAsync($"/api/notifications/{replyNotification.Id}/open", null);
+        var result = await open.Content.ReadFromJsonAsync<NotificationOpenResponse>();
+        Assert.Equal($"/posts/{postId}", result!.Destination.Route);
+        Assert.Equal("available", result.Destination.State);
     }
 
     [Fact]
