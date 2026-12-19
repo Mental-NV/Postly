@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -40,6 +40,35 @@ describe('account and navigation', () => {
     expect(apiClient.get).toHaveBeenLastCalledWith('/profiles/alice')
   })
 
+  it('keeps the open profile and edits when a delayed session check finishes', async () => {
+    const user = userEvent.setup()
+    let finishSession!: () => void
+    const session = new Promise((resolve) => {
+      finishSession = () => { resolve(mockAuthenticatedSession()) }
+    })
+    const get = vi.spyOn(apiClient, 'get').mockImplementation((path) =>
+      path === '/auth/session' ? session : Promise.resolve({
+        profile: createMockProfile({ username: 'testuser', isSelf: true }),
+        posts: [],
+        nextCursor: null,
+      })
+    )
+    render(
+      <MemoryRouter initialEntries={['/u/testuser']}>
+        <AuthProvider><AppRoutes /></AuthProvider>
+      </MemoryRouter>
+    )
+    await user.click(await screen.findByTestId('profile-edit-button'))
+    const bio = screen.getByTestId('profile-bio-input')
+    await user.clear(bio)
+    await user.type(bio, 'New bio')
+    await act(async () => { finishSession() })
+    expect(await screen.findByTestId('nav-signout-button')).toBeVisible()
+    expect(get.mock.calls.filter(([path]) => path === '/profiles/testuser')).toHaveLength(1)
+    expect(screen.getByTestId('profile-bio-input')).toBe(bio)
+    expect(bio).toHaveValue('New bio')
+  })
+
   it('keeps the sign-out action available on network failure and accepts an expired session on retry', async () => {
     const user = userEvent.setup()
     vi.spyOn(apiClient, 'get').mockResolvedValue({ posts: [], nextCursor: null })
@@ -61,6 +90,7 @@ describe('account and navigation', () => {
     expect(post).toHaveBeenCalledWith('/auth/signout')
     expect(await screen.findByRole('heading', { name: 'Sign in to Postly' })).toBeVisible()
     expect(screen.queryByTestId('timeline-feed')).not.toBeInTheDocument()
+    expect(screen.queryByText('Sign in to continue where you left off.')).not.toBeInTheDocument()
   })
 
   it.each(['//example.org', 'https://example.org', '/signin', '/\\example.org'])(

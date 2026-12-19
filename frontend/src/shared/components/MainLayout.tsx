@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { NavLink, Link, useLocation, useNavigate } from 'react-router-dom'
+import { NavLink, Link, Navigate, useLocation } from 'react-router-dom'
 import { Home, User, Bell, LogOut } from 'lucide-react'
 import { useAuth } from '../../app/providers/AuthContext'
 import { Button } from './Button'
@@ -8,7 +8,6 @@ export function MainLayout({ children }: { children: ReactNode }): React.JSX.Ele
   const { session, isLoading, signout } = useAuth()
   const [signingOut, setSigningOut] = useState(false)
   const [signoutFailed, setSignoutFailed] = useState(false)
-  const navigate = useNavigate()
   const location = useLocation()
   const returnUrl = encodeURIComponent(location.pathname + location.search + location.hash)
 
@@ -17,12 +16,14 @@ export function MainLayout({ children }: { children: ReactNode }): React.JSX.Ele
     setSignoutFailed(false)
     try {
       await signout()
-      void navigate('/signin', { replace: true })
     } catch {
       setSignoutFailed(true)
       setSigningOut(false)
     }
   }
+
+  // An explicit sign-out takes precedence over a protected page's return URL.
+  if (signingOut && !session) return <Navigate to="/signin" replace />
 
   return (
     <div className="layout-shell">

@@ -114,17 +114,11 @@ export function ProfilePage(): React.JSX.Element {
     }
   }, [reset, username])
 
+  // Named profiles already use the session cookie. Only /u/me needs to wait for auth.
+  const canLoadProfile = username !== 'me' || isAuthenticated
   useEffect(() => {
-    if (!username) {
-      return
-    }
-
-    if (username === 'me' && !isAuthenticated) {
-      return
-    }
-
-    void loadProfile()
-  }, [isAuthenticated, username, loadProfile])
+    if (canLoadProfile) void loadProfile()
+  }, [canLoadProfile, loadProfile])
 
   useEffect(() => {
     if (!profile?.isSelf || username !== 'me') {
