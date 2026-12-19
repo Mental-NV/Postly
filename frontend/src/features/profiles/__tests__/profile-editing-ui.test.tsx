@@ -20,7 +20,6 @@ vi.mock('../../../shared/api/client', () => ({
     get: vi.fn(),
     post: vi.fn(),
     patch: vi.fn(),
-    putForm: vi.fn(),
     delete: vi.fn(),
   },
   getProfilePath: (username: string, cursor?: string | null) =>
@@ -121,7 +120,6 @@ describe('profile editing UI', () => {
     })
 
     expect(apiClient.patch).not.toHaveBeenCalled()
-    expect(apiClient.putForm).not.toHaveBeenCalled()
   })
 
   it('shows a pending save state and updates the rendered profile identity after success', async () => {
@@ -208,7 +206,7 @@ describe('profile editing UI', () => {
       ],
       nextCursor: null,
     })
-    vi.mocked(apiClient.putForm).mockResolvedValue({
+    vi.mocked(apiClient.patch).mockResolvedValue({
       profile: updatedProfile,
       posts: [],
       nextCursor: null,
@@ -233,10 +231,18 @@ describe('profile editing UI', () => {
       screen.getByTestId('profile-avatar-input'),
       new File(['avatar'], 'avatar.png', { type: 'image/png' })
     )
+    await waitFor(() => expect(screen.getByTestId('profile-avatar-image')).toHaveAttribute(
+      'src', `data:image/png;base64,${btoa('avatar')}`
+    ))
     await user.click(screen.getByTestId('profile-save-button'))
 
     await waitFor(() => {
-      expect(apiClient.putForm).toHaveBeenCalled()
+      expect(apiClient.patch).toHaveBeenCalledTimes(1)
+      expect(apiClient.patch).toHaveBeenCalledWith('/profiles/me', {
+        displayName: 'Bob Tester',
+        bio: 'Test bio',
+        avatar: btoa('avatar'),
+      })
     })
 
     await waitFor(() => {
@@ -253,6 +259,77 @@ describe('profile editing UI', () => {
         '/api/profiles/bob/avatar?v=2'
       )
     })
+  })
+
+  it('keeps the selected JPEG and edited name after disconnect, then retries them together', async () => {
+    const user = userEvent.setup()
+    const profile = createMockProfile({ username: 'bob', displayName: 'Bob', isSelf: true, bio: '' })
+    const saved = { ...profile, displayName: 'Updated', avatarUrl: '/api/profiles/bob/avatar?v=3' }
+    vi.mocked(apiClient.patch)
+      .mockRejectedValueOnce(new TypeError('NetworkError when attempting to fetch resource.'))
+      .mockResolvedValueOnce({ profile: saved, posts: [], nextCursor: null })
+
+    renderProfileEditingPage({ profile, posts: [] })
+    await user.click(await screen.findByTestId('profile-edit-button'))
+    await user.clear(screen.getByTestId('profile-display-name-input'))
+    await user.type(screen.getByTestId('profile-display-name-input'), 'Updated')
+    await user.upload(screen.getByLabelText('Change avatar'),
+      new File(['photo'], 'фото.jpg', { type: 'image/jpeg' }))
+    const preview = await screen.findByTestId('profile-avatar-image')
+    expect(preview).toHaveAttribute('src', `data:image/jpeg;base64,${btoa('photo')}`)
+    await user.click(screen.getByTestId('profile-save-button'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/try Save again/)
+    expect(screen.getByTestId('profile-display-name')).toHaveTextContent('Bob')
+    expect(screen.getByTestId('profile-display-name-input')).toHaveValue('Updated')
+    expect(preview).toHaveAttribute('src', `data:image/jpeg;base64,${btoa('photo')}`)
+    expect(apiClient.patch).toHaveBeenCalledTimes(1)
+    expect(apiClient.patch).toHaveBeenCalledWith('/profiles/me', {
+      displayName: 'Updated', bio: null, avatar: btoa('photo'),
+    })
+
+    await user.click(screen.getByTestId('profile-save-button'))
+    expect(await screen.findByText('Profile saved.')).toBeVisible()
+    expect(apiClient.patch).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(apiClient.patch).mock.calls[1]).toEqual(vi.mocked(apiClient.patch).mock.calls[0])
+    expect(screen.getByTestId('profile-avatar-image')).toHaveAttribute('src', saved.avatarUrl)
+  })
+
+  it('shows the image validation reason once and lets the user replace an invalid image', async () => {
+    const user = userEvent.setup()
+    const reason = 'Avatar images must be at least 256x256 pixels.'
+    vi.mocked(apiClient.patch).mockRejectedValueOnce(
+      new ApiError(400, 'VALIDATION_FAILED', 'Invalid image', undefined, { avatar: [reason] })
+    ).mockResolvedValueOnce({
+      profile: createMockProfile({ username: 'bob', isSelf: true, avatarUrl: '/api/profiles/bob/avatar?v=8' }),
+      posts: [], nextCursor: null,
+    })
+    renderProfileEditingPage({ posts: [] })
+    await user.click(await screen.findByTestId('profile-edit-button'))
+    const input = screen.getByLabelText('Change avatar')
+    await user.upload(input, new File(['tiny'], 'tiny.png', { type: 'image/png' }))
+    await screen.findByTestId('profile-avatar-image')
+    await user.click(screen.getByTestId('profile-save-button'))
+    expect(await screen.findByText(reason)).toBeVisible()
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    await user.upload(input, new File(['valid'], 'photo.jpg', { type: 'image/jpeg' }))
+    await waitFor(() => expect(screen.getByTestId('profile-save-button')).toBeEnabled())
+    expect(screen.queryByText(reason)).not.toBeInTheDocument()
+    await user.click(screen.getByTestId('profile-save-button'))
+    expect(await screen.findByText('Profile saved.')).toBeVisible()
+  })
+
+  it('discards the preview on Cancel and allows picking the same file again', async () => {
+    const user = userEvent.setup()
+    renderProfileEditingPage({ posts: [] })
+    const file = new File(['photo'], 'picture.png', { type: 'image/png' })
+    for (let i = 0; i < 2; i++) {
+      await user.click(await screen.findByTestId('profile-edit-button'))
+      await user.upload(screen.getByLabelText('Change avatar'), file)
+      expect(await screen.findByTestId('profile-avatar-image')).toBeVisible()
+      await user.click(screen.getByTestId('profile-cancel-button'))
+      expect(screen.getByTestId('profile-avatar-fallback')).toBeVisible()
+    }
+    expect(apiClient.patch).not.toHaveBeenCalled()
   })
 
   it('preserves draft inputs and keeps saved identity unchanged after a failed save', async () => {

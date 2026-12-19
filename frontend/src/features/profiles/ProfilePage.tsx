@@ -24,6 +24,7 @@ import { Avatar } from '../../shared/components/Avatar'
 import { Button } from '../../shared/components/Button'
 import { useAuth } from '../../app/providers/AuthContext'
 import { Camera } from 'lucide-react'
+import { useAvatarDraft } from './useAvatarDraft'
 import { useContinuationCollection } from '../../shared/hooks/useContinuationCollection'
 
 interface ProfileFormErrors {
@@ -36,8 +37,6 @@ interface ProfileFormStatus {
   kind: 'pending' | 'success' | 'error'
   message: string
 }
-
-const MAX_AVATAR_UPLOAD_BYTES = 5 * 1024 * 1024
 
 export function ProfilePage(): React.JSX.Element {
   const { username } = useParams<{ username: string }>()
@@ -75,7 +74,7 @@ export function ProfilePage(): React.JSX.Element {
   const [isSavingProfile, setIsSavingProfile] = useState(false)
   const [displayNameDraft, setDisplayNameDraft] = useState('')
   const [bioDraft, setBioDraft] = useState('')
-  const [avatarFile, setAvatarFile] = useState<File | null>(null)
+  const avatar = useAvatarDraft()
   const [profileFormErrors, setProfileFormErrors] = useState<ProfileFormErrors>(
     {}
   )
@@ -85,7 +84,6 @@ export function ProfilePage(): React.JSX.Element {
   const syncProfileDrafts = useCallback((currentProfile: UserProfile): void => {
     setDisplayNameDraft(currentProfile.displayName)
     setBioDraft(currentProfile.bio ?? '')
-    setAvatarFile(null)
     setProfileFormErrors({})
   }, [])
 
@@ -179,15 +177,7 @@ export function ProfilePage(): React.JSX.Element {
       errors.bio = 'Bio must be 160 characters or fewer.'
     }
 
-    if (avatarFile != null) {
-      if (!['image/jpeg', 'image/png'].includes(avatarFile.type)) {
-        errors.avatar = 'Avatar upload must be a still JPEG or PNG image.'
-      } else if (avatarFile.size === 0) {
-        errors.avatar = 'Avatar upload cannot be empty.'
-      } else if (avatarFile.size > MAX_AVATAR_UPLOAD_BYTES) {
-        errors.avatar = 'Avatar upload must be 5 MB or smaller.'
-      }
-    }
+    if (avatar.draft?.status === 'invalid') errors.avatar = avatar.draft.message
 
     return errors
   }
@@ -206,7 +196,7 @@ export function ProfilePage(): React.JSX.Element {
   }
 
   const handleProfileSave = async (): Promise<void> => {
-    if (!profile || !profile.isSelf || isSavingProfile) {
+    if (!profile?.isSelf || isSavingProfile || avatar.draft?.status === 'reading') {
       return
     }
 
@@ -221,93 +211,46 @@ export function ProfilePage(): React.JSX.Element {
       return
     }
 
-    const trimmedDisplayName = displayNameDraft.trim()
-    const normalizedBio = bioDraft.trim()
-    const originalProfile = profile
-    const originalPosts = posts
-
-    const profileUpdate: UpdateProfileRequest = {
-      displayName: trimmedDisplayName,
-      bio: normalizedBio.length === 0 ? null : normalizedBio,
+    const update: UpdateProfileRequest = {
+      displayName: displayNameDraft.trim(),
+      bio: bioDraft.trim() || null,
+    }
+    if (avatar.draft?.status === 'ready') {
+      const { dataUrl } = avatar.draft
+      update.avatar = dataUrl.slice(dataUrl.indexOf(',') + 1)
     }
 
-    const hasTextChanges =
-      trimmedDisplayName !== originalProfile.displayName ||
-      (normalizedBio.length === 0 ? null : normalizedBio) !==
-        (originalProfile.bio ?? null)
-
     setIsSavingProfile(true)
-    setProfileFormStatus({
-      kind: 'pending',
-      message: 'Saving profile…',
-    })
-
-    let textUpdatedOnServer = false
-    let nextProfile = originalProfile
+    setProfileFormStatus({ kind: 'pending', message: 'Saving profile…' })
 
     try {
-      if (hasTextChanges) {
-        const profileResponse = await apiClient.patch<ProfileResponse>(
-          '/profiles/me',
-          profileUpdate
-        )
-        textUpdatedOnServer = true
-        nextProfile = profileResponse.profile
-      }
-
-      if (avatarFile != null) {
-        const formData = new FormData()
-        formData.append('avatar', avatarFile)
-
-        const avatarResponse = await apiClient.putForm<ProfileResponse>(
-          '/profiles/me/avatar',
-          formData
-        )
-        nextProfile = avatarResponse.profile
-      }
-
+      const { profile: nextProfile } = await apiClient.patch<ProfileResponse>('/profiles/me', update)
+      avatar.reset()
       setProfile(nextProfile)
       setPosts((currentPosts) =>
         applyProfileIdentityToPosts(currentPosts, nextProfile)
       )
       emitProfileIdentityUpdated(nextProfile)
       setIsEditingProfile(false)
-      setAvatarFile(null)
       setProfileFormErrors({})
       setProfileFormStatus({
         kind: 'success',
         message: 'Profile saved.',
       })
     } catch (saveError: unknown) {
-      if (textUpdatedOnServer && avatarFile != null) {
-        try {
-          await apiClient.patch<ProfileResponse>('/profiles/me', {
-            displayName: originalProfile.displayName,
-            bio: originalProfile.bio ?? null,
-          })
-        } catch {
-          setProfileFormStatus({
-            kind: 'error',
-            message:
-              'Profile save failed after a partial update. Refresh to confirm the current saved profile.',
-          })
-          setIsSavingProfile(false)
-          return
-        }
-      }
-
-      setProfile(originalProfile)
-      setPosts(originalPosts)
+      const avatarError = getFieldErrors(saveError, 'avatar')[0]
       setProfileFormErrors({
         displayName: getFieldErrors(saveError, 'displayName')[0],
         bio: getFieldErrors(saveError, 'bio')[0],
-        avatar: getFieldErrors(saveError, 'avatar')[0],
+        avatar: avatarError,
       })
-      setProfileFormStatus({
-        kind: 'error',
-        message:
-          getFormErrorMessage(saveError) ?? 'Failed to save profile changes.',
-      })
+      let message = getFormErrorMessage(saveError) ??
+        'Couldn’t confirm the save. Check your connection and try Save again.'
+      if (avatarError) message = 'Choose another image and try Save again.'
+      if (isApiError(saveError) && saveError.status === 401) {
+        message = 'Your session expired. Sign in again to save your profile.'
+      }
+      setProfileFormStatus({ kind: 'error', message })
     } finally {
       setIsSavingProfile(false)
     }
@@ -319,6 +262,7 @@ export function ProfilePage(): React.JSX.Element {
     }
 
     syncProfileDrafts(profile)
+    avatar.reset()
     setProfileFormStatus(null)
     setIsEditingProfile(false)
   }
@@ -336,9 +280,10 @@ export function ProfilePage(): React.JSX.Element {
   const handleAvatarInputChange = (
     event: React.ChangeEvent<HTMLInputElement>
   ): void => {
-    const selectedFile = event.target.files?.[0] ?? null
-
-    setAvatarFile(selectedFile)
+    const selectedFile = event.target.files?.[0]
+    if (!selectedFile) return
+    event.target.value = ''
+    avatar.select(selectedFile)
     setProfileFormErrors((currentErrors) => ({
       ...currentErrors,
       avatar: undefined,
@@ -405,6 +350,7 @@ export function ProfilePage(): React.JSX.Element {
   }
 
   const showFormStatus = profileFormStatus != null
+  const avatarError = avatar.draft?.status === 'invalid' ? avatar.draft.message : profileFormErrors.avatar
 
   return (
     <div className="profile-page" data-testid="profile-page">
@@ -432,7 +378,7 @@ export function ProfilePage(): React.JSX.Element {
               onClick={() => {
                 void handleProfileSave()
               }}
-              disabled={isSavingProfile}
+              disabled={isSavingProfile || avatar.draft?.status === 'reading'}
               data-testid="profile-save-button"
             >
               {isSavingProfile ? 'Saving…' : 'Save'}
@@ -456,7 +402,7 @@ export function ProfilePage(): React.JSX.Element {
             <Avatar
               username={profile.username}
               displayName={profile.displayName}
-              avatarUrl={profile.avatarUrl}
+              avatarUrl={avatar.draft?.status === 'ready' ? avatar.draft.dataUrl : profile.avatarUrl}
               size="lg"
               className="profile-avatar-large"
               imageTestId="profile-avatar-image"
@@ -474,7 +420,10 @@ export function ProfilePage(): React.JSX.Element {
                   accept="image/jpeg,image/png"
                   data-testid="profile-avatar-input"
                   onChange={handleAvatarInputChange}
-                  style={{ display: 'none' }}
+                  aria-label="Change avatar"
+                  aria-invalid={!!avatarError}
+                  aria-describedby={avatarError ? 'avatar-error' : undefined}
+                  disabled={isSavingProfile}
                 />
               </label>
             ) : null}
@@ -516,6 +465,10 @@ export function ProfilePage(): React.JSX.Element {
           <div className="profile-names">
             {isEditingProfile ? (
               <div className="profile-edit-form" data-testid="profile-edit-form">
+                {avatar.draft?.status === 'reading' ? <p role="status">Reading image…</p> : null}
+                {avatarError ? (
+                  <p role="alert" id="avatar-error" className="profile-edit-error">{avatarError}</p>
+                ) : null}
                 <label className="profile-edit-label">
                   <span className="profile-edit-label-text">Display name</span>
                   <input
@@ -564,11 +517,6 @@ export function ProfilePage(): React.JSX.Element {
                 {profileFormErrors.bio ? (
                   <p role="alert" className="profile-edit-error">
                     {profileFormErrors.bio}
-                  </p>
-                ) : null}
-                {profileFormErrors.avatar ? (
-                  <p role="alert" className="profile-edit-error">
-                    {profileFormErrors.avatar}
                   </p>
                 ) : null}
               </div>

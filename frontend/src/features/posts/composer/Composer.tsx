@@ -60,6 +60,7 @@ export function Composer({ onPostCreated }: ComposerProps): React.JSX.Element | 
         <Avatar
           username={session.username}
           displayName={session.displayName}
+          avatarUrl={session.avatarUrl}
           size="md"
         />
       </div>

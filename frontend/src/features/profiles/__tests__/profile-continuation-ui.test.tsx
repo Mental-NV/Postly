@@ -19,7 +19,6 @@ vi.mock('../../../shared/api/client', () => ({
     get: vi.fn(),
     post: vi.fn(),
     patch: vi.fn(),
-    putForm: vi.fn(),
     delete: vi.fn(),
   },
   getProfilePath: (username: string, cursor?: string | null) =>

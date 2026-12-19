@@ -10,5 +10,6 @@ public record SignupRequest(
 public record SessionResponse(
     long UserId,
     string Username,
-    string DisplayName
+    string DisplayName,
+    string? AvatarUrl = null
 );

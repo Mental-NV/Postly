@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Postly.Api.Features.Auth.Contracts;
+using Postly.Api.Features.Profiles.Application;
 using Postly.Api.Features.Shared.Errors;
 using Postly.Api.Features.Shared.Validation;
 using Postly.Api.Persistence;
@@ -82,7 +83,8 @@ public class SigninHandler
         var response = new SessionResponse(
             UserId: user.Id,
             Username: user.Username,
-            DisplayName: user.DisplayName
+            DisplayName: user.DisplayName,
+            AvatarUrl: ProfileIdentityProjection.CreateAvatarUrl(user)
         );
 
         return Results.Ok(response);

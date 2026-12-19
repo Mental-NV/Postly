@@ -14,7 +14,7 @@ People share short public posts, follow writers they know and return to conversa
 - Ask for a display name (1–50 characters after trimming) and an optional bio (up to 160 characters). Show field errors, explain a taken username and keep non-password input. For invalid credentials, use the same message for either mistake, keep the username and clear the password.
 - Sign in with username and password. Signing up also starts a session. Open Home by default. When access requires sign-in or someone joins from a shared link, explain why and return them to that Postly page. Signing out ends the session, including after Back or refresh.
 - Show whose profile this is, their avatar, name, username, bio, follower and following counts and original posts. Owners can change their name, clear or edit their bio and replace their avatar. Show saved identity changes consistently wherever that identity appears.
-- Accept a still JPEG or PNG up to 5 MB, 256–4096 pixels on each side. Respect orientation, center the square crop and remove metadata. Fall back to initials if the image is missing or fails. A failed save leaves the previous profile intact.
+- Accept a still JPEG or PNG up to 5 MB, 256–4096 pixels on each side. Respect orientation, center the square crop and remove metadata. Fall back to initials if the image is missing or fails. Preview the selected image before saving. Save the avatar and text together. A failed upload leaves the previous profile intact and keeps the draft available for retry.
 
 ## From a first visit to a personal feed
 

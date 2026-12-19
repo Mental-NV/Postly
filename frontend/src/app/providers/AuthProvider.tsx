@@ -3,6 +3,7 @@ import { apiClient } from '../../shared/api/client'
 import { isApiError } from '../../shared/api/errors'
 import type { SessionResponse, SignupRequest } from '../../shared/api/contracts'
 import { AuthContext } from './AuthContext'
+import { subscribeToProfileIdentityUpdates } from '../../shared/profileIdentityEvents'
 
 export function AuthProvider({
   children,
@@ -23,6 +24,12 @@ export function AuthProvider({
     )
     return () => { active = false }
   }, [session])
+
+  useEffect(() => subscribeToProfileIdentityUpdates((identity) => {
+    setSession((current) => current?.username === identity.username
+      ? { ...current, ...identity }
+      : current)
+  }), [])
 
   async function signup(request: SignupRequest): Promise<void> {
     setSession(await apiClient.post<SessionResponse>('/auth/signup', request))

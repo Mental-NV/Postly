@@ -777,6 +777,20 @@ textarea {
   border: 1px solid rgba(255, 255, 255, 0.35);
 }
 
+.profile-avatar-edit-overlay input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.profile-avatar-edit-overlay:focus-within {
+  outline: 2px solid var(--postly-blue);
+  outline-offset: 2px;
+}
+
 .profile-avatar-edit-overlay:hover {
   background-color: rgba(15, 20, 25, 0.9);
 }
