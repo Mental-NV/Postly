@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
@@ -13,14 +13,11 @@ import { ApiError } from '../../../shared/api/errors'
 import { installMockIntersectionObserver } from '../../../shared/test/intersection-observer'
 import type { SessionResponse } from '../../../shared/api/contracts'
 
-const processApi = (globalThis as typeof globalThis & { process: any }).process
-
 vi.mock('../../../shared/api/client', () => ({
   apiClient: {
     get: vi.fn(),
     post: vi.fn(),
     patch: vi.fn(),
-    putForm: vi.fn(),
     delete: vi.fn(),
   },
   getProfilePath: (username: string, cursor?: string | null) =>
@@ -55,20 +52,6 @@ function LocationDisplay() {
 describe('ProfilePage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-  })
-
-  // Suppress unhandled rejections from intentional error tests
-  beforeAll(() => {
-    const originalHandler = processApi.listeners('unhandledRejection')[0]
-    processApi.removeAllListeners('unhandledRejection')
-    processApi.on('unhandledRejection', (reason: any) => {
-      if (reason?.constructor?.name === 'ApiError') {
-        return
-      }
-      if (originalHandler) {
-        originalHandler(reason, Promise.reject(reason))
-      }
-    })
   })
 
   // Loading & Display Tests

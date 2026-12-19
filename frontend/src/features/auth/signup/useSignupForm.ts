@@ -1,8 +1,8 @@
 import type { FormEvent } from 'react';
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../../app/providers/AuthContext'
-import { apiClient } from '../../../shared/api/client'
+import { getReturnUrl } from '../returnUrl'
 import { isApiError } from '../../../shared/api/errors'
 import type { SignupRequest } from '../../../shared/api/contracts'
 
@@ -31,7 +31,8 @@ interface UseSignupFormReturn {
 
 export function useSignupForm(): UseSignupFormReturn {
   const navigate = useNavigate()
-  const { signin } = useAuth()
+  const { signup } = useAuth()
+  const { search } = useLocation()
   const [values, setValues] = useState({
     username: '',
     displayName: '',
@@ -69,13 +70,8 @@ export function useSignupForm(): UseSignupFormReturn {
         password: values.password,
       }
 
-      await apiClient.post('/auth/signup', request)
-
-      // Automatically sign in after successful signup
-      await signin(values.username, values.password)
-
-      // Success - navigate to home timeline
-      void navigate('/', { replace: true })
+      await signup(request)
+      void navigate(getReturnUrl(search), { replace: true })
     } catch (error) {
       if (isApiError(error)) {
         if (error.status === 400 && error.errors) {

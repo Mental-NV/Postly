@@ -88,6 +88,7 @@ export interface SigninRequest {
 }
 
 export interface SessionResponse {
+  avatarUrl?: string | null
   userId: number
   username: string
   displayName: string
@@ -105,6 +106,7 @@ export interface ProfileResponse {
 }
 
 export interface UpdateProfileRequest {
+  avatar?: string
   displayName: string
   bio: string | null
 }

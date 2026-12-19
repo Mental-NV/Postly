@@ -4,7 +4,8 @@ namespace Postly.Api.Features.Profiles.Contracts;
 
 public record UpdateProfileRequest(
     string DisplayName,
-    string? Bio
+    string? Bio,
+    byte[]? Avatar = null
 );
 
 public record UserProfile(

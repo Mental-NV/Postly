@@ -64,7 +64,8 @@ jobs:
 
   e2e-tests:
     name: End-to-End Tests
-    runs-on: ubuntu-latest
+    # Playwright 1.59 cannot install Chromium on Ubuntu 26.04.
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout
@@ -91,13 +92,6 @@ jobs:
       - name: Lint frontend
         working-directory: frontend
         run: npm run lint
-
-      - name: Build frontend
-        working-directory: frontend
-        run: npm run build
-
-      - name: Restore solution
-        run: dotnet restore Postly.sln
 
       - name: Install Playwright browsers
         working-directory: frontend

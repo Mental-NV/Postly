@@ -1,11 +1,11 @@
+import { PostList } from '../posts/PostList'
 import { useCallback, useEffect, useState } from 'react'
-import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
   apiClient,
   getProfilePath,
 } from '../../shared/api/client'
 import type {
-  PostInteractionState,
   PostSummary,
   ProfileResponse,
   UpdateProfileRequest,
@@ -22,16 +22,9 @@ import {
 } from '../../shared/profileIdentityEvents'
 import { Avatar } from '../../shared/components/Avatar'
 import { Button } from '../../shared/components/Button'
-import { ConfirmDialog } from '../../shared/components/ConfirmDialog'
-import {
-  ContinuationEndState,
-  ContinuationErrorState,
-  ContinuationLoadingState,
-} from '../../shared/components/LoadingState'
 import { useAuth } from '../../app/providers/AuthContext'
-import { PostEditor } from '../posts/editor/PostEditor'
-import { PostCard } from '../posts/post-card/PostCard'
 import { Camera } from 'lucide-react'
+import { useAvatarDraft } from './useAvatarDraft'
 import { useContinuationCollection } from '../../shared/hooks/useContinuationCollection'
 
 interface ProfileFormErrors {
@@ -45,8 +38,6 @@ interface ProfileFormStatus {
   message: string
 }
 
-const MAX_AVATAR_UPLOAD_BYTES = 5 * 1024 * 1024
-
 export function ProfilePage(): React.JSX.Element {
   const { username } = useParams<{ username: string }>()
   const navigate = useNavigate()
@@ -54,25 +45,10 @@ export function ProfilePage(): React.JSX.Element {
   const { isAuthenticated, isLoading: isAuthLoading } = useAuth()
 
   const [profile, setProfile] = useState<UserProfile | null>(null)
-  const [editingPostId, setEditingPostId] = useState<number | null>(null)
-  const [deletingPostId, setDeletingPostId] = useState<number | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [isFollowPending, setIsFollowPending] = useState(false)
-  const [isDeleting, setIsDeleting] = useState(false)
-  const [pendingLikePostId, setPendingLikePostId] = useState<number | null>(
-    null
-  )
   const [error, setError] = useState<string | null>(null)
-  const {
-    items: posts,
-    setItems: setPosts,
-    reset,
-    retry,
-    sentinelRef,
-    status: continuationStatus,
-    errorMessage: continuationError,
-    shouldRenderContinuation,
-  } = useContinuationCollection<PostSummary>({
+  const collection = useContinuationCollection<PostSummary>({
     getKey: (post) => post.id,
     loadMore: async (cursor) => {
       if (!username) {
@@ -92,12 +68,13 @@ export function ProfilePage(): React.JSX.Element {
     },
     loadMoreErrorMessage: 'Failed to load more posts. Please try again.',
   })
+  const { items: posts, setItems: setPosts, reset } = collection
 
   const [isEditingProfile, setIsEditingProfile] = useState(false)
   const [isSavingProfile, setIsSavingProfile] = useState(false)
   const [displayNameDraft, setDisplayNameDraft] = useState('')
   const [bioDraft, setBioDraft] = useState('')
-  const [avatarFile, setAvatarFile] = useState<File | null>(null)
+  const avatar = useAvatarDraft()
   const [profileFormErrors, setProfileFormErrors] = useState<ProfileFormErrors>(
     {}
   )
@@ -107,11 +84,10 @@ export function ProfilePage(): React.JSX.Element {
   const syncProfileDrafts = useCallback((currentProfile: UserProfile): void => {
     setDisplayNameDraft(currentProfile.displayName)
     setBioDraft(currentProfile.bio ?? '')
-    setAvatarFile(null)
     setProfileFormErrors({})
   }, [])
 
-  async function loadProfile(): Promise<void> {
+  const loadProfile = useCallback(async (): Promise<void> => {
     if (!username) {
       return
     }
@@ -136,22 +112,13 @@ export function ProfilePage(): React.JSX.Element {
     } finally {
       setIsLoading(false)
     }
-  }
+  }, [reset, username])
 
+  // Named profiles already use the session cookie. Only /u/me needs to wait for auth.
+  const canLoadProfile = username !== 'me' || isAuthenticated
   useEffect(() => {
-    if (!username) {
-      return
-    }
-
-    if (username === 'me' && !isAuthenticated) {
-      return
-    }
-
-    void loadProfile()
-    // `reset` is a React 19 effect event; keeping bootstrap deps narrow avoids
-    // re-running the initial fetch on every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAuthenticated, username])
+    if (canLoadProfile) void loadProfile()
+  }, [canLoadProfile, loadProfile])
 
   useEffect(() => {
     if (!profile?.isSelf || username !== 'me') {
@@ -167,136 +134,26 @@ export function ProfilePage(): React.JSX.Element {
     }
   }, [isEditingProfile, profile, syncProfileDrafts])
 
-  const handleFollow = async (): Promise<void> => {
-    if (!username || !profile || isFollowPending) {
-      return
-    }
-
+  async function toggleFollow(): Promise<void> {
+    if (!profile || isFollowPending) return
     setIsFollowPending(true)
     setError(null)
-    const wasFollowing = profile.isFollowedByViewer
-
+    const following = profile.isFollowedByViewer
+    const path = `/profiles/${profile.username}/follow`
     setProfile({
       ...profile,
-      isFollowedByViewer: true,
-      followerCount: profile.followerCount + 1,
+      isFollowedByViewer: !following,
+      followerCount: profile.followerCount + (following ? -1 : 1),
     })
 
     try {
-      await apiClient.post(`/profiles/${username}/follow`)
+      if (following) await apiClient.delete(path)
+      else await apiClient.post(path)
     } catch {
-      setProfile({
-        ...profile,
-        isFollowedByViewer: wasFollowing,
-        followerCount: profile.followerCount,
-      })
-      setError('Failed to follow user. Please try again.')
+      setProfile(profile)
+      setError(`Failed to ${following ? 'unfollow' : 'follow'} user. Please try again.`)
     } finally {
       setIsFollowPending(false)
-    }
-  }
-
-  const handleUnfollow = async (): Promise<void> => {
-    if (!username || !profile || isFollowPending) {
-      return
-    }
-
-    setIsFollowPending(true)
-    setError(null)
-    const wasFollowing = profile.isFollowedByViewer
-
-    setProfile({
-      ...profile,
-      isFollowedByViewer: false,
-      followerCount: profile.followerCount - 1,
-    })
-
-    try {
-      await apiClient.delete(`/profiles/${username}/follow`)
-    } catch {
-      setProfile({
-        ...profile,
-        isFollowedByViewer: wasFollowing,
-        followerCount: profile.followerCount,
-      })
-      setError('Failed to unfollow user. Please try again.')
-    } finally {
-      setIsFollowPending(false)
-    }
-  }
-
-  function updatePost(
-    postId: number,
-    updater: (post: PostSummary) => PostSummary
-  ): void {
-    setPosts((currentPosts) =>
-      currentPosts.map((post) => (post.id === postId ? updater(post) : post))
-    )
-  }
-
-  const handleEdit = async (postId: number, newBody: string): Promise<void> => {
-    await apiClient.patch(`/posts/${postId}`, { body: newBody })
-    setEditingPostId(null)
-    updatePost(postId, (post) => ({ ...post, body: newBody, isEdited: true }))
-  }
-
-  const handleDelete = async (postId: number): Promise<void> => {
-    setIsDeleting(true)
-
-    try {
-      await apiClient.delete(`/posts/${postId}`)
-      setDeletingPostId(null)
-      setPosts((currentPosts) =>
-        currentPosts.filter((post) => post.id !== postId)
-      )
-    } finally {
-      setIsDeleting(false)
-    }
-  }
-
-  const handleLikeToggle = async (post: PostSummary): Promise<void> => {
-    if (pendingLikePostId === post.id) {
-      return
-    }
-
-    setPendingLikePostId(post.id)
-    setError(null)
-
-    const optimisticLikedByViewer = !post.likedByViewer
-    const optimisticLikeCount = Math.max(
-      0,
-      post.likeCount + (optimisticLikedByViewer ? 1 : -1)
-    )
-
-    updatePost(post.id, (currentPost) => ({
-      ...currentPost,
-      likedByViewer: optimisticLikedByViewer,
-      likeCount: optimisticLikeCount,
-    }))
-
-    try {
-      const interactionState = post.likedByViewer
-        ? await apiClient.delete<PostInteractionState>(`/posts/${post.id}/like`)
-        : await apiClient.post<PostInteractionState>(`/posts/${post.id}/like`)
-
-      updatePost(post.id, (currentPost) => ({
-        ...currentPost,
-        likedByViewer: interactionState.likedByViewer,
-        likeCount: interactionState.likeCount,
-      }))
-    } catch {
-      updatePost(post.id, (currentPost) => ({
-        ...currentPost,
-        likedByViewer: post.likedByViewer,
-        likeCount: post.likeCount,
-      }))
-      setError(
-        post.likedByViewer
-          ? 'Failed to unlike post. Please try again.'
-          : 'Failed to like post. Please try again.'
-      )
-    } finally {
-      setPendingLikePostId(null)
     }
   }
 
@@ -314,15 +171,7 @@ export function ProfilePage(): React.JSX.Element {
       errors.bio = 'Bio must be 160 characters or fewer.'
     }
 
-    if (avatarFile != null) {
-      if (!['image/jpeg', 'image/png'].includes(avatarFile.type)) {
-        errors.avatar = 'Avatar upload must be a still JPEG or PNG image.'
-      } else if (avatarFile.size === 0) {
-        errors.avatar = 'Avatar upload cannot be empty.'
-      } else if (avatarFile.size > MAX_AVATAR_UPLOAD_BYTES) {
-        errors.avatar = 'Avatar upload must be 5 MB or smaller.'
-      }
-    }
+    if (avatar.draft?.status === 'invalid') errors.avatar = avatar.draft.message
 
     return errors
   }
@@ -341,7 +190,7 @@ export function ProfilePage(): React.JSX.Element {
   }
 
   const handleProfileSave = async (): Promise<void> => {
-    if (!profile || !profile.isSelf || isSavingProfile) {
+    if (!profile?.isSelf || isSavingProfile || avatar.draft?.status === 'reading') {
       return
     }
 
@@ -356,93 +205,46 @@ export function ProfilePage(): React.JSX.Element {
       return
     }
 
-    const trimmedDisplayName = displayNameDraft.trim()
-    const normalizedBio = bioDraft.trim()
-    const originalProfile = profile
-    const originalPosts = posts
-
-    const profileUpdate: UpdateProfileRequest = {
-      displayName: trimmedDisplayName,
-      bio: normalizedBio.length === 0 ? null : normalizedBio,
+    const update: UpdateProfileRequest = {
+      displayName: displayNameDraft.trim(),
+      bio: bioDraft.trim() || null,
+    }
+    if (avatar.draft?.status === 'ready') {
+      const { dataUrl } = avatar.draft
+      update.avatar = dataUrl.slice(dataUrl.indexOf(',') + 1)
     }
 
-    const hasTextChanges =
-      trimmedDisplayName !== originalProfile.displayName ||
-      (normalizedBio.length === 0 ? null : normalizedBio) !==
-        (originalProfile.bio ?? null)
-
     setIsSavingProfile(true)
-    setProfileFormStatus({
-      kind: 'pending',
-      message: 'Saving profile…',
-    })
-
-    let textUpdatedOnServer = false
-    let nextProfile = originalProfile
+    setProfileFormStatus({ kind: 'pending', message: 'Saving profile…' })
 
     try {
-      if (hasTextChanges) {
-        const profileResponse = await apiClient.patch<ProfileResponse>(
-          '/profiles/me',
-          profileUpdate
-        )
-        textUpdatedOnServer = true
-        nextProfile = profileResponse.profile
-      }
-
-      if (avatarFile != null) {
-        const formData = new FormData()
-        formData.append('avatar', avatarFile)
-
-        const avatarResponse = await apiClient.putForm<ProfileResponse>(
-          '/profiles/me/avatar',
-          formData
-        )
-        nextProfile = avatarResponse.profile
-      }
-
+      const { profile: nextProfile } = await apiClient.patch<ProfileResponse>('/profiles/me', update)
+      avatar.reset()
       setProfile(nextProfile)
       setPosts((currentPosts) =>
         applyProfileIdentityToPosts(currentPosts, nextProfile)
       )
       emitProfileIdentityUpdated(nextProfile)
       setIsEditingProfile(false)
-      setAvatarFile(null)
       setProfileFormErrors({})
       setProfileFormStatus({
         kind: 'success',
         message: 'Profile saved.',
       })
     } catch (saveError: unknown) {
-      if (textUpdatedOnServer && avatarFile != null) {
-        try {
-          await apiClient.patch<ProfileResponse>('/profiles/me', {
-            displayName: originalProfile.displayName,
-            bio: originalProfile.bio ?? null,
-          })
-        } catch {
-          setProfileFormStatus({
-            kind: 'error',
-            message:
-              'Profile save failed after a partial update. Refresh to confirm the current saved profile.',
-          })
-          setIsSavingProfile(false)
-          return
-        }
-      }
-
-      setProfile(originalProfile)
-      setPosts(originalPosts)
+      const avatarError = getFieldErrors(saveError, 'avatar')[0]
       setProfileFormErrors({
         displayName: getFieldErrors(saveError, 'displayName')[0],
         bio: getFieldErrors(saveError, 'bio')[0],
-        avatar: getFieldErrors(saveError, 'avatar')[0],
+        avatar: avatarError,
       })
-      setProfileFormStatus({
-        kind: 'error',
-        message:
-          getFormErrorMessage(saveError) ?? 'Failed to save profile changes.',
-      })
+      let message = getFormErrorMessage(saveError) ??
+        'Couldn’t confirm the save. Check your connection and try Save again.'
+      if (avatarError) message = 'Choose another image and try Save again.'
+      if (isApiError(saveError) && saveError.status === 401) {
+        message = 'Your session expired. Sign in again to save your profile.'
+      }
+      setProfileFormStatus({ kind: 'error', message })
     } finally {
       setIsSavingProfile(false)
     }
@@ -454,6 +256,7 @@ export function ProfilePage(): React.JSX.Element {
     }
 
     syncProfileDrafts(profile)
+    avatar.reset()
     setProfileFormStatus(null)
     setIsEditingProfile(false)
   }
@@ -471,9 +274,10 @@ export function ProfilePage(): React.JSX.Element {
   const handleAvatarInputChange = (
     event: React.ChangeEvent<HTMLInputElement>
   ): void => {
-    const selectedFile = event.target.files?.[0] ?? null
-
-    setAvatarFile(selectedFile)
+    const selectedFile = event.target.files?.[0]
+    if (!selectedFile) return
+    event.target.value = ''
+    avatar.select(selectedFile)
     setProfileFormErrors((currentErrors) => ({
       ...currentErrors,
       avatar: undefined,
@@ -540,6 +344,7 @@ export function ProfilePage(): React.JSX.Element {
   }
 
   const showFormStatus = profileFormStatus != null
+  const avatarError = avatar.draft?.status === 'invalid' ? avatar.draft.message : profileFormErrors.avatar
 
   return (
     <div className="profile-page" data-testid="profile-page">
@@ -549,6 +354,7 @@ export function ProfilePage(): React.JSX.Element {
           onClick={() => {
             void navigate(-1)
           }}
+          aria-label="Back"
           className="back-btn"
         >
           ←
@@ -557,7 +363,7 @@ export function ProfilePage(): React.JSX.Element {
           <h1 className="page-title" data-testid="profile-display-name">
             {profile.displayName}
           </h1>
-          <span className="header-post-count">{posts.length} Posts</span>
+          <span className="header-post-count">{profile.isSelf ? "Your profile" : `@${profile.username}`}</span>
         </div>
         {profile.isSelf && isEditingProfile ? (
           <div className="profile-header-edit-actions">
@@ -566,7 +372,7 @@ export function ProfilePage(): React.JSX.Element {
               onClick={() => {
                 void handleProfileSave()
               }}
-              disabled={isSavingProfile}
+              disabled={isSavingProfile || avatar.draft?.status === 'reading'}
               data-testid="profile-save-button"
             >
               {isSavingProfile ? 'Saving…' : 'Save'}
@@ -590,7 +396,7 @@ export function ProfilePage(): React.JSX.Element {
             <Avatar
               username={profile.username}
               displayName={profile.displayName}
-              avatarUrl={profile.avatarUrl}
+              avatarUrl={avatar.draft?.status === 'ready' ? avatar.draft.dataUrl : profile.avatarUrl}
               size="lg"
               className="profile-avatar-large"
               imageTestId="profile-avatar-image"
@@ -608,7 +414,10 @@ export function ProfilePage(): React.JSX.Element {
                   accept="image/jpeg,image/png"
                   data-testid="profile-avatar-input"
                   onChange={handleAvatarInputChange}
-                  style={{ display: 'none' }}
+                  aria-label="Change avatar"
+                  aria-invalid={!!avatarError}
+                  aria-describedby={avatarError ? 'avatar-error' : undefined}
+                  disabled={isSavingProfile}
                 />
               </label>
             ) : null}
@@ -619,9 +428,7 @@ export function ProfilePage(): React.JSX.Element {
               <Button
                 variant={profile.isFollowedByViewer ? 'secondary' : 'primary'}
                 onClick={() => {
-                  void (profile.isFollowedByViewer
-                    ? handleUnfollow()
-                    : handleFollow())
+                  void toggleFollow()
                 }}
                 disabled={isFollowPending}
                 data-testid="follow-unfollow-button"
@@ -652,6 +459,10 @@ export function ProfilePage(): React.JSX.Element {
           <div className="profile-names">
             {isEditingProfile ? (
               <div className="profile-edit-form" data-testid="profile-edit-form">
+                {avatar.draft?.status === 'reading' ? <p role="status">Reading image…</p> : null}
+                {avatarError ? (
+                  <p role="alert" id="avatar-error" className="profile-edit-error">{avatarError}</p>
+                ) : null}
                 <label className="profile-edit-label">
                   <span className="profile-edit-label-text">Display name</span>
                   <input
@@ -700,11 +511,6 @@ export function ProfilePage(): React.JSX.Element {
                 {profileFormErrors.bio ? (
                   <p role="alert" className="profile-edit-error">
                     {profileFormErrors.bio}
-                  </p>
-                ) : null}
-                {profileFormErrors.avatar ? (
-                  <p role="alert" className="profile-edit-error">
-                    {profileFormErrors.avatar}
                   </p>
                 ) : null}
               </div>
@@ -765,84 +571,14 @@ export function ProfilePage(): React.JSX.Element {
             </h2>
             <p className="empty-text">
               {profile.isSelf
-                ? "When you post, they'll show up here."
+                ? <Link to="/">Write your first post on Home</Link>
                 : `When @${profile.username} posts, they'll show up here.`}
             </p>
           </div>
         ) : (
-          <>
-            {posts.map((post) =>
-              editingPostId === post.id ? (
-                <PostEditor
-                  key={post.id}
-                  post={post}
-                  onSave={(body) => handleEdit(post.id, body)}
-                  onCancel={() => {
-                    setEditingPostId(null)
-                  }}
-                />
-              ) : (
-                <PostCard
-                  key={post.id}
-                  post={post}
-                  isLikePending={pendingLikePostId === post.id}
-                  showLikeButton={isAuthenticated}
-                  onLikeToggle={(currentPost) => {
-                    void handleLikeToggle(currentPost)
-                  }}
-                  onEdit={(currentPost) => {
-                    setEditingPostId(currentPost.id)
-                  }}
-                  onDelete={(currentPost) => {
-                    setDeletingPostId(currentPost.id)
-                  }}
-                />
-              )
-            )}
-
-            {shouldRenderContinuation ? (
-              <>
-                <div
-                  data-testid="collection-continuation-sentinel"
-                  ref={sentinelRef}
-                  aria-hidden="true"
-                />
-                {continuationStatus === 'loading-more' ? (
-                  <ContinuationLoadingState message="Loading more posts…" />
-                ) : null}
-                {continuationStatus === 'load-more-error' &&
-                continuationError != null ? (
-                  <ContinuationErrorState
-                    message={continuationError}
-                    onRetry={() => {
-                      void retry()
-                    }}
-                  />
-                ) : null}
-                {continuationStatus === 'exhausted' ? (
-                  <ContinuationEndState message="No more posts to show." />
-                ) : null}
-              </>
-            ) : null}
-          </>
+          <PostList collection={collection} />
         )}
       </div>
-
-      <ConfirmDialog
-        isOpen={deletingPostId !== null}
-        title="Delete Post"
-        message="Are you sure you want to delete this post? This action cannot be undone."
-        confirmText="Delete"
-        onConfirm={() => {
-          if (deletingPostId !== null) {
-            void handleDelete(deletingPostId)
-          }
-        }}
-        onCancel={() => {
-          setDeletingPostId(null)
-        }}
-        isPending={isDeleting}
-      />
     </div>
   )
 }

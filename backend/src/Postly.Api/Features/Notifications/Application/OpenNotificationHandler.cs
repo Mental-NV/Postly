@@ -28,15 +28,15 @@ public class OpenNotificationHandler
         if (notification == null)
             return Results.NotFound();
 
+        var destinationState = await CheckDestinationAvailability(notification);
+        var destinationRoute = GetDestinationRoute(notification, destinationState);
+
         // Mark as read
         if (!notification.ReadAtUtc.HasValue)
         {
             notification.ReadAtUtc = DateTimeOffset.UtcNow;
             await _context.SaveChangesAsync();
         }
-
-        var destinationState = await CheckDestinationAvailability(notification);
-        var destinationRoute = GetDestinationRoute(notification, destinationState);
 
         var summary = new NotificationSummary(
             notification.Id,
@@ -60,6 +60,10 @@ public class OpenNotificationHandler
         return notification.Kind switch
         {
             "follow" => await _context.UserAccounts.AnyAsync(u => u.Id == notification.ActorUserId) ? "available" : "unavailable",
+            "reply" when notification.ReplyPostId > 0 => await _context.Posts.AnyAsync(p =>
+                p.Id == notification.ReplyPostId && p.ReplyToPostId == notification.PostId && p.DeletedAtUtc == null)
+                ? "available" : "unavailable",
+            // Older notifications only identify the parent.
             "like" or "reply" => await _context.Posts.AnyAsync(p => p.Id == notification.PostId && p.DeletedAtUtc == null) ? "available" : "unavailable",
             _ => "unavailable"
         };

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { BrowserRouter } from 'react-router-dom'
@@ -9,8 +9,6 @@ import { apiClient } from '../../../shared/api/client'
 import { ApiError } from '../../../shared/api/errors'
 import { emitProfileIdentityUpdated } from '../../../shared/profileIdentityEvents'
 import type { ConversationResponse, SessionResponse } from '../../../shared/api/contracts'
-
-const processApi = (globalThis as typeof globalThis & { process: any }).process
 
 vi.mock('../../../shared/api/client', () => ({
   apiClient: {
@@ -60,15 +58,6 @@ function renderDirectPostPage({
 describe('DirectPostPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-  })
-
-  beforeAll(() => {
-    const originalHandler = processApi.listeners('unhandledRejection')[0]
-    processApi.removeAllListeners('unhandledRejection')
-    processApi.on('unhandledRejection', (reason: any) => {
-      if (reason?.constructor?.name === 'ApiError') return
-      if (originalHandler) originalHandler(reason, Promise.reject(reason))
-    })
   })
 
   it('renders loading state initially', () => {
@@ -309,5 +298,38 @@ describe('DirectPostPage', () => {
       expect(apiClient.delete).toHaveBeenCalledWith('/posts/123')
       expect(mockNavigate).toHaveBeenCalledWith('/')
     })
+  })
+
+  it('keeps replies visible after the author deletes the parent', async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce(makeConversation({
+      target: { state: 'available', post: createMockPost({ id: 123, canDelete: true }) },
+      replies: [createMockPost({ id: 124, body: 'Still visible', isReply: true })],
+    }))
+    vi.mocked(apiClient.delete).mockResolvedValueOnce(undefined)
+    const user = userEvent.setup()
+    renderDirectPostPage()
+
+    await user.click(await screen.findByTestId('post-delete-button-123'))
+    await user.click(screen.getByTestId('confirm-delete'))
+    expect(await screen.findByTestId('conversation-target-unavailable')).toBeVisible()
+    expect(screen.getByTestId('post-body-124')).toHaveTextContent('Still visible')
+    expect(screen.queryByTestId('reply-submit-button')).not.toBeInTheDocument()
+    expect(mockNavigate).not.toHaveBeenCalled()
+  })
+
+  it('keeps a failed deletion in the dialog for retry', async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce(makeConversation({
+      target: { state: 'available', post: createMockPost({ id: 123, canDelete: true }) },
+    }))
+    vi.mocked(apiClient.delete).mockRejectedValueOnce(new Error()).mockResolvedValueOnce(undefined)
+    const user = userEvent.setup()
+    renderDirectPostPage()
+
+    await user.click(await screen.findByTestId('post-delete-button-123'))
+    await user.click(screen.getByTestId('confirm-delete'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/try again/i)
+    expect(mockNavigate).not.toHaveBeenCalled()
+    await user.click(screen.getByTestId('confirm-delete'))
+    expect(mockNavigate).toHaveBeenCalledWith('/')
   })
 })

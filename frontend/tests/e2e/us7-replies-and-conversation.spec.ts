@@ -56,8 +56,13 @@ test.describe('User Story 7: Replies and conversation-oriented direct-post view'
 
     await expect(page.getByText('Edited reply content')).toBeVisible()
 
-    // Delete the reply
-    await page.getByTestId(`post-delete-button-${replyId}`).click()
+    // The default action is safe, and Escape restores focus to the trigger.
+    const deleteButton = page.getByTestId(`post-delete-button-${replyId}`)
+    await deleteButton.click()
+    await expect(page.getByRole('button', { name: 'Cancel' })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(deleteButton).toBeFocused()
+    await deleteButton.click()
     await expect(page.getByRole('dialog')).toBeVisible()
     await page.getByTestId('confirm-delete').click()
 
@@ -81,17 +86,24 @@ test.describe('User Story 7: Replies and conversation-oriented direct-post view'
     const { post } = await createResponse.json() as { post: { id: number } }
     const postId = post.id
 
+    const replyResponse = await page.request.post(`/api/posts/${postId}/replies`, {
+      data: { body: 'Surviving reply' },
+    })
+    const { post: reply } = await replyResponse.json() as { post: { id: number } }
     await page.goto(`/posts/${postId}`)
-    await expect(page.getByTestId('conversation-page')).toBeVisible()
+    await expect(page.getByTestId(`post-body-${reply.id}`)).toBeVisible()
 
     // Delete the target post
     await page.getByTestId(`post-delete-button-${postId}`).click()
     await expect(page.getByRole('dialog')).toBeVisible()
     await page.getByTestId('confirm-delete').click()
 
-    // Hard-delete navigates away; navigate back to verify 404 behavior
-    await page.goto(`/posts/${postId}`)
-    await expect(page.getByTestId('post-unavailable-state')).toBeVisible()
+    await expect(page.getByTestId('conversation-target-unavailable')).toBeVisible()
+    await expect(page).toHaveURL(`/posts/${postId}`)
+    await page.reload()
+    await expect(page.getByTestId('conversation-target-unavailable')).toBeVisible()
+    await expect(page.getByTestId(`post-body-${reply.id}`)).toHaveText('Surviving reply')
+    await expect(page.getByTestId('reply-submit-button')).toHaveCount(0)
   })
 
   // UF-07: Non-authors are not offered reply edit/delete actions

@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Postly.Api.Features.Auth.Contracts;
 using Postly.Api.Features.Posts.Contracts;
 using Postly.Api.Features.Profiles.Contracts;
 using Postly.Api.Features.Timeline.Contracts;
@@ -36,6 +37,101 @@ public class ProfileEditingFlowTests : IDisposable
     {
         _client.Dispose();
         _factory.Dispose();
+    }
+
+    [Fact]
+    public async Task NewAccount_CanSaveJpegThenReplaceWithPng_WithoutLosingProfileOnFailure()
+    {
+        var signup = await _client.PostAsJsonAsync("/api/auth/signup", new
+        {
+            username = "NewReader", displayName = "Reader", password = "TestPassword123"
+        });
+        Assert.Equal(HttpStatusCode.Created, signup.StatusCode);
+
+        var jpeg = await File.ReadAllBytesAsync(FindAssetPath("001.jpg"));
+        var first = await _client.PatchAsJsonAsync("/api/profiles/me", new
+        {
+            displayName = "Reader", bio = (string?)null, avatar = jpeg
+        });
+        first.EnsureSuccessStatusCode();
+        var profile = await _client.GetFromJsonAsync<ProfileResponse>("/api/profiles/NewReader");
+        Assert.NotNull(profile);
+        Assert.Empty(profile.Posts);
+        Assert.True(profile.Profile.HasCustomAvatar);
+        var firstUrl = profile.Profile.AvatarUrl;
+        Assert.NotNull(firstUrl);
+        var firstBytes = await _client.GetByteArrayAsync(firstUrl);
+        using var firstImage = Image.Load(firstBytes);
+        Assert.Equal(new Size(512, 512), firstImage.Size);
+
+        var invalid = await _client.PatchAsJsonAsync("/api/profiles/me", new
+        {
+            displayName = "Should not persist", bio = "Draft", avatar = await CreateOpaquePngAsync(128, 300)
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Contains("256x256", await invalid.Content.ReadAsStringAsync());
+        var unchanged = await _client.GetFromJsonAsync<ProfileResponse>("/api/profiles/me");
+        Assert.Equal(profile.Profile, unchanged!.Profile);
+        Assert.Equal(firstBytes, await _client.GetByteArrayAsync(firstUrl));
+
+        var replace = await _client.PatchAsJsonAsync("/api/profiles/me", new
+        {
+            displayName = "Updated", bio = "A new bio", avatar = await CreateTransparentPngAsync(320, 400)
+        });
+        replace.EnsureSuccessStatusCode();
+        var saved = await replace.Content.ReadFromJsonAsync<ProfileResponse>();
+        var reloaded = await _client.GetFromJsonAsync<ProfileResponse>("/api/profiles/me");
+        Assert.Equal(saved!.Profile, reloaded!.Profile);
+        Assert.Equal("Updated", saved.Profile.DisplayName);
+        Assert.Equal("A new bio", saved.Profile.Bio);
+        Assert.NotNull(saved.Profile.AvatarUrl);
+        Assert.NotEqual(firstUrl, saved.Profile.AvatarUrl);
+        using var guest = _factory.CreateClient();
+        var avatar = await guest.GetAsync(saved.Profile.AvatarUrl);
+        Assert.Equal("image/jpeg", avatar.Content.Headers.ContentType?.MediaType);
+        var replacedBytes = await avatar.Content.ReadAsByteArrayAsync();
+        Assert.NotEqual(firstBytes, replacedBytes);
+        using var normalized = Image.Load(replacedBytes);
+        Assert.Equal(new Size(512, 512), normalized.Size);
+
+        var textOnly = await _client.PatchAsJsonAsync("/api/profiles/me", new { displayName = "Final" });
+        textOnly.EnsureSuccessStatusCode();
+        var finalProfile = await _client.GetFromJsonAsync<ProfileResponse>("/api/profiles/me");
+        Assert.Equal(saved.Profile.AvatarUrl, finalProfile!.Profile.AvatarUrl);
+        var session = await _client.GetFromJsonAsync<SessionResponse>("/api/auth/session");
+        Assert.Equal(saved.Profile.AvatarUrl, session!.AvatarUrl);
+        var signin = await guest.PostAsJsonAsync("/api/auth/signin", new
+        {
+            username = "NewReader", password = "TestPassword123"
+        });
+        var signedIn = await signin.Content.ReadFromJsonAsync<SessionResponse>();
+        Assert.Equal(saved.Profile.AvatarUrl, signedIn!.AvatarUrl);
+    }
+
+    [Fact]
+    public async Task PatchProfile_UploadLimitAppliesToOriginalImage_NotBase64Length()
+    {
+        await SignInAsBobAsync();
+        var jpeg = await File.ReadAllBytesAsync(FindAssetPath("001.jpg"));
+        // A JPEG decoder ignores padding after the end-of-image marker.
+        Array.Resize(ref jpeg, 5 * 1024 * 1024);
+        var success = await _client.PatchAsJsonAsync("/api/profiles/me", new
+        {
+            displayName = "At the limit", avatar = jpeg
+        });
+        success.EnsureSuccessStatusCode();
+        var saved = await success.Content.ReadFromJsonAsync<ProfileResponse>();
+        Assert.True(saved!.Profile.HasCustomAvatar);
+
+        Array.Resize(ref jpeg, jpeg.Length + 1);
+        var rejected = await _client.PatchAsJsonAsync("/api/profiles/me", new
+        {
+            displayName = "Too large", avatar = jpeg
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        Assert.Contains("5 MB", await rejected.Content.ReadAsStringAsync());
+        var after = await _client.GetFromJsonAsync<ProfileResponse>("/api/profiles/me");
+        Assert.Equal(saved.Profile, after!.Profile);
     }
 
     [Fact]

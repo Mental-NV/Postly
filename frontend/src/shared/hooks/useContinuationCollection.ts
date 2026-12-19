@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useEffectEvent,
   useState,
@@ -13,22 +14,17 @@ interface ContinuationPage<TItem> {
   nextCursor: string | null
 }
 
-interface ResetContinuationCollectionOptions<TItem> {
-  items: TItem[]
-  nextCursor: string | null
-}
-
 interface UseContinuationCollectionOptions<TItem> {
   getKey: (item: TItem) => number | string
   loadMore: (cursor: string) => Promise<ContinuationPage<TItem>>
   loadMoreErrorMessage: string
 }
 
-interface UseContinuationCollectionResult<TItem> {
+export interface UseContinuationCollectionResult<TItem> {
   items: TItem[]
   nextCursor: string | null
   setItems: Dispatch<SetStateAction<TItem[]>>
-  reset: (options: ResetContinuationCollectionOptions<TItem>) => void
+  reset: (options: ContinuationPage<TItem>) => void
   retry: () => Promise<void>
   sentinelRef: (node: HTMLDivElement | null) => void
   status: ContinuationState
@@ -72,26 +68,15 @@ export function useContinuationCollection<TItem>({
   const [failedCursor, setFailedCursor] = useState<string | null>(null)
   const [sentinelNode, setSentinelNode] = useState<HTMLDivElement | null>(null)
 
-  // React 19 effect events are intentionally excluded from bootstrap-effect
-  // dependency chains at call sites. Treat `reset` and `retry` as special
-  // event-like entrypoints, not ordinary callbacks.
-  const reset = useEffectEvent(
-    ({ items: nextItems, nextCursor: nextCursorValue }: ResetContinuationCollectionOptions<TItem>) => {
-      setItems(nextItems)
-      setNextCursor(nextCursorValue)
-      setErrorMessage(null)
-      setFailedCursor(null)
+  const reset = useCallback(({ items, nextCursor }: ContinuationPage<TItem>) => {
+    setItems(items)
+    setNextCursor(nextCursor)
+    setErrorMessage(null)
+    setFailedCursor(null)
+    setStatus(items.length > 0 && nextCursor == null ? 'exhausted' : 'idle')
+  }, [])
 
-      if (nextItems.length > 0 && nextCursorValue == null) {
-        setStatus('exhausted')
-        return
-      }
-
-      setStatus('idle')
-    }
-  )
-
-  const requestMore = useEffectEvent(async (cursorOverride?: string) => {
+  async function requestMore(cursorOverride?: string): Promise<void> {
     const cursorToLoad = cursorOverride ?? nextCursor
     if (
       cursorToLoad == null ||
@@ -119,7 +104,9 @@ export function useContinuationCollection<TItem>({
       setErrorMessage(getApiErrorMessage(error, loadMoreErrorMessage))
       setStatus('load-more-error')
     }
-  })
+  }
+
+  const onIntersection = useEffectEvent(() => { void requestMore() })
 
   useEffect(() => {
     if (sentinelNode == null || items.length === 0) {
@@ -133,7 +120,7 @@ export function useContinuationCollection<TItem>({
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) {
-          void requestMore()
+          onIntersection()
         }
       },
       {
@@ -146,15 +133,15 @@ export function useContinuationCollection<TItem>({
     return () => {
       observer.disconnect()
     }
-  }, [items.length, requestMore, sentinelNode])
+  }, [items.length, nextCursor, sentinelNode])
 
-  const retry = useEffectEvent(async () => {
+  async function retry(): Promise<void> {
     if (failedCursor == null) {
       return
     }
 
     await requestMore(failedCursor)
-  })
+  }
 
   const shouldRenderContinuation =
     items.length > 0 &&

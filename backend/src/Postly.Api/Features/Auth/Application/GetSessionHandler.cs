@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Postly.Api.Features.Auth.Contracts;
+using Postly.Api.Features.Profiles.Application;
 using Postly.Api.Persistence;
 using Postly.Api.Security;
 
@@ -38,7 +39,8 @@ public class GetSessionHandler
         var response = new SessionResponse(
             UserId: user.Id,
             Username: user.Username,
-            DisplayName: user.DisplayName
+            DisplayName: user.DisplayName,
+            AvatarUrl: ProfileIdentityProjection.CreateAvatarUrl(user)
         );
 
         return Results.Ok(response);

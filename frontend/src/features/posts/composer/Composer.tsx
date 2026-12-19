@@ -1,4 +1,5 @@
-import type { FormEvent} from 'react';
+import type { FormEvent } from 'react'
+import type { PostResponse, PostSummary } from '../../../shared/api/contracts'
 import { useState, useRef, useEffect } from 'react'
 import { apiClient } from '../../../shared/api/client'
 import { isApiError } from '../../../shared/api/errors'
@@ -7,7 +8,7 @@ import { Avatar } from '../../../shared/components/Avatar'
 import { useAuth } from '../../../app/providers/AuthContext'
 
 interface ComposerProps {
-  onPostCreated?: () => void
+  onPostCreated?: (post: PostSummary) => void
 }
 
 export function Composer({ onPostCreated }: ComposerProps): React.JSX.Element | null {
@@ -37,9 +38,9 @@ export function Composer({ onPostCreated }: ComposerProps): React.JSX.Element | 
     setError(null)
 
     try {
-      await apiClient.post('/posts', { body: body.trim() })
+      const response = await apiClient.post<PostResponse>('/posts', { body: body.trim() })
       setBody('')
-      onPostCreated?.()
+      onPostCreated?.(response.post)
     } catch (err) {
       if (isApiError(err)) {
         setError(err.detail || 'Failed to create post')
@@ -59,6 +60,7 @@ export function Composer({ onPostCreated }: ComposerProps): React.JSX.Element | 
         <Avatar
           username={session.username}
           displayName={session.displayName}
+          avatarUrl={session.avatarUrl}
           size="md"
         />
       </div>
@@ -70,6 +72,7 @@ export function Composer({ onPostCreated }: ComposerProps): React.JSX.Element | 
         data-testid="composer-form"
       >
         <textarea
+          aria-label="Write a public post"
           ref={textareaRef}
           className="composer-textarea"
           data-testid="composer-textarea"
@@ -85,6 +88,7 @@ export function Composer({ onPostCreated }: ComposerProps): React.JSX.Element | 
           </div> : null}
 
         <div className="composer-footer">
+          <span className="composer-visibility">Public</span>
           <div className="composer-stats">
             <span
               data-testid="composer-char-counter"

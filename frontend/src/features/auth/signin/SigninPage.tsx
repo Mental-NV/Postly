@@ -1,8 +1,9 @@
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { useSigninForm } from './useSigninForm'
 import { Button } from '../../../shared/components/Button'
 
 export function SigninPage(): React.JSX.Element {
+  const { search } = useLocation()
   const { values, errors, formError, isPending, handleChange, handleSubmit } =
     useSigninForm()
 
@@ -12,6 +13,9 @@ export function SigninPage(): React.JSX.Element {
         <div className="auth-brand">Postly</div>
         <h1 className="auth-title">Sign in to Postly</h1>
 
+        {new URLSearchParams(search).has('returnUrl') ? (
+          <p className="auth-hint">Sign in to continue where you left off.</p>
+        ) : null}
         <form
           onSubmit={(e) => {
             void handleSubmit(e)
@@ -26,6 +30,7 @@ export function SigninPage(): React.JSX.Element {
             <label htmlFor="username">Username</label>
             <input
               id="username"
+              autoComplete="username"
               name="username"
               type="text"
               value={values.username}
@@ -45,6 +50,7 @@ export function SigninPage(): React.JSX.Element {
               id="password"
               name="password"
               type="password"
+              autoComplete="current-password"
               value={values.password}
               onChange={handleChange}
               disabled={isPending}
@@ -67,7 +73,7 @@ export function SigninPage(): React.JSX.Element {
         </form>
 
         <p className="auth-footer">
-          Don't have an account? <Link to="/signup">Sign up</Link>
+          Don't have an account? <Link to={{ pathname: "/signup", search }}>Sign up</Link>
         </p>
       </div>
     </div>

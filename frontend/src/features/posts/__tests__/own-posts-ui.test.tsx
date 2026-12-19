@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { createMockPost } from '../../../shared/test/factories'
 import { Composer } from '../composer/Composer'
 import { PostEditor } from '../editor/PostEditor'
 import { ConfirmDialog } from '../../../shared/components/ConfirmDialog'
@@ -56,7 +57,7 @@ describe('Composer', () => {
 
   it('clears textarea after successful submit', async () => {
     const user = userEvent.setup()
-    vi.mocked(apiClient.post).mockResolvedValueOnce({})
+    vi.mocked(apiClient.post).mockResolvedValueOnce({ post: createMockPost({ body: 'Test post' }) })
 
     renderWithProviders(<Composer />, { session: mockAuthenticatedSession() })
 
@@ -109,7 +110,7 @@ describe('Composer', () => {
   it('calls onPostCreated after successful submit', async () => {
     const user = userEvent.setup()
     const onPostCreated = vi.fn()
-    vi.mocked(apiClient.post).mockResolvedValueOnce({})
+    vi.mocked(apiClient.post).mockResolvedValueOnce({ post: createMockPost({ body: 'Test post' }) })
 
     renderWithProviders(<Composer onPostCreated={onPostCreated} />, {
       session: mockAuthenticatedSession(),
@@ -120,7 +121,7 @@ describe('Composer', () => {
     await user.click(screen.getByTestId('composer-submit'))
 
     await waitFor(() => {
-      expect(onPostCreated).toHaveBeenCalled()
+      expect(onPostCreated).toHaveBeenCalledWith(expect.objectContaining({ body: 'Test post' }))
     })
   })
 })

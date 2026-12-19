@@ -1,4 +1,3 @@
-using Microsoft.EntityFrameworkCore;
 using Postly.Api.Features.Profiles.Contracts;
 using Postly.Api.Features.Shared.Errors;
 using Postly.Api.Persistence;
@@ -6,61 +5,81 @@ using Postly.Api.Security;
 
 namespace Postly.Api.Features.Profiles.Application;
 
-public class UpdateProfileHandler
+public class UpdateProfileHandler(
+    AppDbContext db,
+    ICurrentViewerAccessor viewer,
+    GetProfileHandler profiles,
+    ProfileAvatarProcessor processor,
+    IHttpContextAccessor http)
 {
-    private readonly AppDbContext _dbContext;
-    private readonly ICurrentViewerAccessor _currentViewer;
-    private readonly GetProfileHandler _getProfileHandler;
-    private readonly HttpContext _httpContext;
-
-    public UpdateProfileHandler(
-        AppDbContext dbContext,
-        ICurrentViewerAccessor currentViewer,
-        GetProfileHandler getProfileHandler,
-        IHttpContextAccessor httpContextAccessor)
-    {
-        _dbContext = dbContext;
-        _currentViewer = currentViewer;
-        _getProfileHandler = getProfileHandler;
-        _httpContext = httpContextAccessor.HttpContext
-            ?? throw new InvalidOperationException("HttpContext is not available");
-    }
-
     public async Task<IResult> HandleAsync(UpdateProfileRequest request)
     {
-        var userId = _currentViewer.GetCurrentUserId();
+        using var stream = request.Avatar is null ? null : new MemoryStream(request.Avatar, writable: false);
+        return await SaveAsync(request, stream);
+    }
+
+    // Keep multipart uploads working for existing clients.
+    public async Task<IResult> HandleAvatarAsync(IFormFile? avatar)
+    {
+        await using var stream = avatar?.OpenReadStream();
+        return await SaveAsync(null, stream);
+    }
+
+    private async Task<IResult> SaveAsync(UpdateProfileRequest? request, Stream? avatar)
+    {
+        var context = http.HttpContext!;
+        var userId = viewer.GetCurrentUserId();
         if (userId == null)
         {
-            return Results.Problem(ProblemDetailsFactory.CreateUnauthorizedProblem(_httpContext.TraceIdentifier));
+            return Results.Problem(ProblemDetailsFactory.CreateUnauthorizedProblem(context.TraceIdentifier));
         }
 
-        var errors = Validate(request);
+        Dictionary<string, string[]> errors = request == null ? [] : Validate(request);
+        if (request == null && avatar == null)
+        {
+            errors["avatar"] = ["Avatar upload is required."];
+        }
+
         if (errors.Count > 0)
         {
-            return Results.Problem(ProblemDetailsFactory.CreateValidationProblem(errors, _httpContext.TraceIdentifier));
+            return Results.Problem(ProblemDetailsFactory.CreateValidationProblem(errors, context.TraceIdentifier));
         }
 
-        var user = await _dbContext.UserAccounts
-            .FirstOrDefaultAsync(account => account.Id == userId.Value);
-
+        var user = await db.UserAccounts.FindAsync(userId.Value);
         if (user == null)
         {
-            return Results.Problem(ProblemDetailsFactory.CreateUnauthorizedProblem(_httpContext.TraceIdentifier));
+            return Results.Problem(ProblemDetailsFactory.CreateUnauthorizedProblem(context.TraceIdentifier));
         }
 
-        user.DisplayName = request.DisplayName.Trim();
-        user.Bio = NormalizeBio(request.Bio);
+        if (avatar != null)
+        {
+            var result = await processor.ProcessAsync(avatar, context.RequestAborted);
+            if (result.AvatarBytes == null)
+            {
+                errors["avatar"] = [result.ErrorMessage ?? "Avatar upload could not be processed."];
+                return Results.Problem(ProblemDetailsFactory.CreateValidationProblem(errors, context.TraceIdentifier));
+            }
 
-        await _dbContext.SaveChangesAsync();
+            user.AvatarBytes = result.AvatarBytes;
+            user.AvatarContentType = ProfileIdentityProjection.AvatarContentType;
+            user.AvatarUpdatedAtUtc = DateTimeOffset.UtcNow;
+        }
 
-        return await _getProfileHandler.HandleSelfAsync(null);
+        if (request != null)
+        {
+            user.DisplayName = request.DisplayName.Trim();
+            user.Bio = NormalizeBio(request.Bio);
+        }
+
+        await db.SaveChangesAsync(context.RequestAborted);
+        return await profiles.HandleSelfAsync(null);
     }
 
     public static Dictionary<string, string[]> Validate(UpdateProfileRequest request)
     {
         Dictionary<string, string[]> errors = [];
 
-        var trimmedDisplayName = request.DisplayName.Trim();
+        var trimmedDisplayName = request.DisplayName?.Trim() ?? string.Empty;
         if (trimmedDisplayName.Length is < 1 or > 50)
         {
             errors["displayName"] = ["Display name must be between 1 and 50 characters after trimming."];

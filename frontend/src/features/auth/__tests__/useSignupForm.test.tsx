@@ -1,21 +1,15 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSignupForm } from '../signup/useSignupForm'
-import { apiClient } from '../../../shared/api/client'
 import { ApiError } from '../../../shared/api/errors'
 
 const mockNavigate = vi.fn()
-const mockSignin = vi.fn()
-
-vi.mock('../../../shared/api/client', () => ({
-  apiClient: {
-    post: vi.fn(),
-  },
-}))
+const mockSignup = vi.fn()
+let mockSearch = ''
 
 vi.mock('../../../app/providers/AuthContext', () => ({
   useAuth: () => ({
-    signin: mockSignin,
+    signup: mockSignup,
   }),
 }))
 
@@ -24,6 +18,7 @@ vi.mock('react-router-dom', async () => {
   return {
     ...actual,
     useNavigate: () => mockNavigate,
+    useLocation: () => ({ search: mockSearch }),
   }
 })
 
@@ -34,11 +29,11 @@ function createSubmitEvent() {
 describe('useSignupForm', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockSignin.mockResolvedValue(undefined)
+    mockSearch = ''
   })
 
   it('submits signup data, signs in, and navigates home', async () => {
-    vi.mocked(apiClient.post).mockResolvedValueOnce({})
+    mockSignup.mockResolvedValueOnce({})
 
     const { result } = renderHook(() => useSignupForm())
 
@@ -53,18 +48,26 @@ describe('useSignupForm', () => {
       await result.current.handleSubmit(createSubmitEvent())
     })
 
-    expect(apiClient.post).toHaveBeenCalledWith('/auth/signup', {
+    expect(mockSignup).toHaveBeenCalledWith({
       username: 'testuser',
       displayName: 'Test User',
       bio: undefined,
       password: 'TestPassword123',
     })
-    expect(mockSignin).toHaveBeenCalledWith('testuser', 'TestPassword123')
     expect(mockNavigate).toHaveBeenCalledWith('/', { replace: true })
   })
 
+  it('returns a new member to the shared post they came from', async () => {
+    mockSearch = '?returnUrl=%2Fposts%2F123'
+    const { result } = renderHook(() => useSignupForm())
+    await act(async () => {
+      await result.current.handleSubmit(createSubmitEvent())
+    })
+    expect(mockNavigate).toHaveBeenCalledWith('/posts/123', { replace: true })
+  })
+
   it('preserves non-password values and shows validation errors after a failed signup', async () => {
-    vi.mocked(apiClient.post).mockRejectedValueOnce(
+    mockSignup.mockRejectedValueOnce(
       new ApiError(
         400,
         'VALIDATION_ERROR',
@@ -99,7 +102,7 @@ describe('useSignupForm', () => {
   })
 
   it('maps duplicate usernames to the username field and clears the password', async () => {
-    vi.mocked(apiClient.post).mockRejectedValueOnce(
+    mockSignup.mockRejectedValueOnce(
       new ApiError(409, 'CONFLICT', 'Username already exists.')
     )
 
@@ -120,7 +123,7 @@ describe('useSignupForm', () => {
   })
 
   it('clears field errors when the user edits that field', async () => {
-    vi.mocked(apiClient.post).mockRejectedValueOnce(
+    mockSignup.mockRejectedValueOnce(
       new ApiError(
         400,
         'VALIDATION_ERROR',
@@ -155,7 +158,7 @@ describe('useSignupForm', () => {
 
   it('ignores duplicate submits while signup is pending', async () => {
     let resolveSignup: (() => void) | undefined
-    vi.mocked(apiClient.post).mockImplementationOnce(
+    mockSignup.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           resolveSignup = () => resolve({})
@@ -182,7 +185,7 @@ describe('useSignupForm', () => {
       await result.current.handleSubmit(createSubmitEvent())
     })
 
-    expect(apiClient.post).toHaveBeenCalledTimes(1)
+    expect(mockSignup).toHaveBeenCalledTimes(1)
 
     await act(async () => {
       resolveSignup?.()

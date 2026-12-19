@@ -32,8 +32,8 @@ public class LikePostHandler
             return Results.Problem(ProblemDetailsFactory.CreateUnauthorizedProblem(_httpContext.TraceIdentifier));
         }
 
-        var postExists = await _dbContext.Posts.AnyAsync(post => post.Id == postId);
-        if (!postExists)
+        var post = await _dbContext.Posts.FindAsync(postId);
+        if (post == null || post.DeletedAtUtc != null)
         {
             return Results.Problem(ProblemDetailsFactory.CreateNotFoundProblem("Post not found", _httpContext.TraceIdentifier));
         }
@@ -41,9 +41,6 @@ public class LikePostHandler
         var existingLike = await _dbContext.Likes.FindAsync(viewerId.Value, postId);
         if (existingLike == null)
         {
-            // Get post details for notification
-            var post = await _dbContext.Posts.FirstAsync(p => p.Id == postId);
-
             _dbContext.Likes.Add(new Like
             {
                 UserAccountId = viewerId.Value,

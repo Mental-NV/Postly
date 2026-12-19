@@ -88,6 +88,10 @@ public class ReplyConversationFlowTests : IDisposable
         var deleteResponse = await _client.DeleteAsync($"/api/posts/{replyId}");
         Assert.Equal(HttpStatusCode.NoContent, deleteResponse.StatusCode);
 
+        await SignInAsAlice();
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.PostAsync($"/api/posts/{replyId}/like", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.DeleteAsync($"/api/posts/{replyId}/like")).StatusCode);
+
         // Verify soft-delete in DB
         using var scope = _factory.Services.CreateScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -128,16 +132,21 @@ public class ReplyConversationFlowTests : IDisposable
         await SignInAsBob();
         var postId = await GetAlicePostIdAsync();
 
-        // Bob replies first
-        await _client.PostAsJsonAsync($"/api/posts/{postId}/replies", new { body = "Bob's reply" });
-
-        // Alice deletes her post (hard delete)
+        var reply = await _client.PostAsJsonAsync($"/api/posts/{postId}/replies", new { body = "Bob's reply" });
+        reply.EnsureSuccessStatusCode();
         await SignInAsAlice();
-        await _client.DeleteAsync($"/api/posts/{postId}");
+        (await _client.DeleteAsync($"/api/posts/{postId}")).EnsureSuccessStatusCode();
 
-        // Route still returns 404 (hard-deleted top-level post)
-        var response = await _client.GetAsync($"/api/posts/{postId}");
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        using var guest = _factory.CreateClient();
+        var conversation = await guest.GetFromJsonAsync<ConversationResponse>($"/api/posts/{postId}");
+        Assert.Equal("unavailable", conversation!.Target.State);
+        Assert.Null(conversation.Target.Post);
+        Assert.Contains(conversation.Replies, item => item.Body == "Bob's reply");
+
+        var page = await guest.GetFromJsonAsync<ReplyPageResponse>($"/api/posts/{postId}/replies");
+        Assert.Contains(page!.Replies, item => item.Body == "Bob's reply");
+        var rejected = await _client.PostAsJsonAsync($"/api/posts/{postId}/replies", new { body = "too late" });
+        Assert.Equal(HttpStatusCode.NotFound, rejected.StatusCode);
     }
 
     [Fact]

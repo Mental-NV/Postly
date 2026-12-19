@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { apiClient } from '../../shared/api/client'
 import { isApiError } from '../../shared/api/errors'
-import type { SessionResponse } from '../../shared/api/contracts'
+import type { SessionResponse, SignupRequest } from '../../shared/api/contracts'
 import { AuthContext } from './AuthContext'
+import { subscribeToProfileIdentityUpdates } from '../../shared/profileIdentityEvents'
 
 export function AuthProvider({
   children,
@@ -11,51 +12,49 @@ export function AuthProvider({
   children: React.ReactNode
   initialSession?: SessionResponse | null
 }): React.JSX.Element {
-  const hasInitialSession = initialSession !== undefined
-  const [session, setSession] = useState<SessionResponse | null>(
-    initialSession ?? null
-  )
-  const [isLoading, setIsLoading] = useState(!hasInitialSession)
+  const [session, setSession] = useState(initialSession)
 
   useEffect(() => {
-    if (!hasInitialSession) {
-      void checkSession()
-    }
-  }, [hasInitialSession])
+    if (session !== undefined) return
+    // A delayed session check must not overwrite a more recent login.
+    let active = true
+    void apiClient.get<SessionResponse>('/auth/session').then(
+      (current) => { if (active) setSession(current) },
+      () => { if (active) setSession(null) }
+    )
+    return () => { active = false }
+  }, [session])
 
-  async function checkSession(): Promise<void> {
-    try {
-      const response = await apiClient.get<SessionResponse>('/auth/session')
-      setSession(response)
-    } catch (error) {
-      // 401 is expected when not authenticated
-      if (isApiError(error) && error.status === 401) {
-        setSession(null)
-      }
-    } finally {
-      setIsLoading(false)
-    }
+  useEffect(() => subscribeToProfileIdentityUpdates((identity) => {
+    setSession((current) => current?.username === identity.username
+      ? { ...current, ...identity }
+      : current)
+  }), [])
+
+  async function signup(request: SignupRequest): Promise<void> {
+    setSession(await apiClient.post<SessionResponse>('/auth/signup', request))
   }
 
   async function signin(username: string, password: string): Promise<void> {
-    const response = await apiClient.post<SessionResponse>('/auth/signin', {
-      username,
-      password,
-    })
-    setSession(response)
+    setSession(await apiClient.post<SessionResponse>('/auth/signin', { username, password }))
   }
 
   async function signout(): Promise<void> {
-    await apiClient.post('/auth/signout', null)
+    try {
+      await apiClient.post('/auth/signout')
+    } catch (error) {
+      if (!isApiError(error) || error.status !== 401) throw error
+    }
     setSession(null)
   }
 
   return (
     <AuthContext.Provider
       value={{
-        session,
-        isLoading,
-        isAuthenticated: session !== null,
+        session: session ?? null,
+        isLoading: session === undefined,
+        isAuthenticated: session != null,
+        signup,
         signin,
         signout,
       }}

@@ -70,6 +70,7 @@ public class ProfileEditValidationTests
             dbContext,
             currentViewer.Object,
             getProfileHandler,
+            new ProfileAvatarProcessor(),
             httpContextAccessor);
 
         var result = await handler.HandleAsync(new UpdateProfileRequest("Bob Updated", "Bio"));
@@ -93,7 +94,7 @@ public class ProfileEditValidationTests
         };
 
         var getProfileHandler = new GetProfileHandler(dbContext, currentViewer.Object, httpContextAccessor);
-        var handler = new ReplaceAvatarHandler(
+        var handler = new UpdateProfileHandler(
             dbContext,
             currentViewer.Object,
             getProfileHandler,
@@ -102,7 +103,7 @@ public class ProfileEditValidationTests
 
         var avatarFile = new FormFile(new MemoryStream([1, 2, 3]), 0, 3, "avatar", "avatar.png");
 
-        var result = await handler.HandleAsync(avatarFile);
+        var result = await handler.HandleAvatarAsync(avatarFile);
 
         result.Should().BeAssignableTo<IStatusCodeHttpResult>();
         ((IStatusCodeHttpResult)result).StatusCode.Should().Be(StatusCodes.Status401Unauthorized);

@@ -64,7 +64,21 @@ public sealed class ProfileAvatarProcessor
 
         try
         {
-            using var image = await Image.LoadAsync<Rgba32>(stream, cancellationToken);
+            // Check dimensions before allocating a pixel buffer. Two frames suffice to detect animation.
+            var options = new DecoderOptions { MaxFrames = 2 };
+            var info = await Image.IdentifyAsync(options, stream, cancellationToken);
+            if (info.Width < MinSourceDimension || info.Height < MinSourceDimension)
+            {
+                return ProfileAvatarProcessingResult.Failure("Avatar images must be at least 256x256 pixels.");
+            }
+
+            if (info.Width > MaxDecodedDimension || info.Height > MaxDecodedDimension)
+            {
+                return ProfileAvatarProcessingResult.Failure("Avatar images cannot exceed 4096 pixels on either side.");
+            }
+
+            stream.Position = 0;
+            using var image = await Image.LoadAsync<Rgba32>(options, stream, cancellationToken);
 
             if (image.Frames.Count > 1)
             {
@@ -72,16 +86,6 @@ public sealed class ProfileAvatarProcessor
             }
 
             image.Mutate(context => context.AutoOrient());
-
-            if (image.Width < MinSourceDimension || image.Height < MinSourceDimension)
-            {
-                return ProfileAvatarProcessingResult.Failure("Avatar images must be at least 256x256 pixels.");
-            }
-
-            if (image.Width > MaxDecodedDimension || image.Height > MaxDecodedDimension)
-            {
-                return ProfileAvatarProcessingResult.Failure("Avatar images cannot exceed 4096 pixels on either side.");
-            }
 
             image.Metadata.ExifProfile = null;
             image.Metadata.IccProfile = null;

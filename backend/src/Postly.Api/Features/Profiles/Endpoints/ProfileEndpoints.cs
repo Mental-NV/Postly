@@ -18,10 +18,12 @@ public static class ProfileEndpoints
 
         group.MapPatch("me", async (UpdateProfileRequest request, UpdateProfileHandler handler) =>
             await handler.HandleAsync(request))
+            // Allow the encoded 5 MiB image and profile fields, but bound JSON buffering.
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(7 * 1024 * 1024))
             .RequireAuthorization();
 
-        group.MapPut("me/avatar", async (IFormFile? avatar, ReplaceAvatarHandler handler) =>
-            await handler.HandleAsync(avatar))
+        group.MapPut("me/avatar", async (IFormFile? avatar, UpdateProfileHandler handler) =>
+            await handler.HandleAvatarAsync(avatar))
             .DisableAntiforgery()
             .RequireAuthorization();
 

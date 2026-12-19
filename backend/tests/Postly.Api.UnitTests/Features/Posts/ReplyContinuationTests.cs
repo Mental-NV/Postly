@@ -31,12 +31,12 @@ public class ReplyContinuationTests
         httpContextAccessor.Setup(accessor => accessor.HttpContext)
             .Returns(TestHttpContextFactory.CreateMockHttpContext());
 
-        var handler = new GetRepliesHandler(dbContext, viewer.Object, httpContextAccessor.Object);
+        var handler = new GetPostHandler(dbContext, viewer.Object, httpContextAccessor.Object);
 
-        var firstResult = await handler.HandleAsync(scenario.ParentPost.Id, null);
+        var firstResult = await handler.GetRepliesAsync(scenario.ParentPost.Id, null);
         var firstPage = ((Ok<ReplyPageResponse>)firstResult).Value!;
 
-        var secondResult = await handler.HandleAsync(scenario.ParentPost.Id, firstPage.NextCursor);
+        var secondResult = await handler.GetRepliesAsync(scenario.ParentPost.Id, firstPage.NextCursor);
         var secondPage = ((Ok<ReplyPageResponse>)secondResult).Value!;
 
         firstPage.Replies.Should().HaveCount(20);
@@ -65,9 +65,9 @@ public class ReplyContinuationTests
         httpContextAccessor.Setup(accessor => accessor.HttpContext)
             .Returns(TestHttpContextFactory.CreateMockHttpContext());
 
-        var handler = new GetRepliesHandler(dbContext, viewer.Object, httpContextAccessor.Object);
+        var handler = new GetPostHandler(dbContext, viewer.Object, httpContextAccessor.Object);
 
-        var result = await handler.HandleAsync(scenario.ParentPost.Id, "invalid-cursor");
+        var result = await handler.GetRepliesAsync(scenario.ParentPost.Id, "invalid-cursor");
 
         result.Should().BeOfType<ProblemHttpResult>();
         ((ProblemHttpResult)result).StatusCode.Should().Be(400);
